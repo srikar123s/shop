@@ -853,7 +853,24 @@ class OrderRepository {
     required List<OrderItemEntity> items,
   }) async {
     final db = await _databaseHelper.database;
+    var skippedClosed = false;
     await db.transaction((txn) async {
+      final statusCheck = await txn.query(
+        'orders',
+        columns: ['status'],
+        where: 'id = ?',
+        whereArgs: [orderId],
+        limit: 1,
+      );
+      if (statusCheck.isNotEmpty) {
+        final existingStatus =
+            _orderStatusFromLabel(statusCheck.first['status'] as String? ?? '');
+        if (existingStatus == OrderStatus.completed ||
+            existingStatus == OrderStatus.closed) {
+          skippedClosed = true;
+          return;
+        }
+      }
       for (final item in items) {
         final status =
             _statusFromGiven(item.quantityOrdered, item.quantityGiven);
@@ -946,6 +963,7 @@ class OrderRepository {
         whereArgs: [orderId],
       );
     });
+    if (skippedClosed) return;
     unawaited(ShopSyncService.instance.syncOrder(orderId).catchError((e) {
       debugPrint('Error syncing order: $e');
     }));

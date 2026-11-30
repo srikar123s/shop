@@ -51,6 +51,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   void _autoSaveFulfillment() {
     if (_details == null) return;
+    final st = _details!.order.status;
+    if (st == OrderStatus.completed || st == OrderStatus.closed) return;
     final orderId = _details!.order.id!;
     final items = List<OrderItemEntity>.from(_details!.items);
     _autoSaveTimer?.cancel();
@@ -68,15 +70,16 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   Future<void> _flushFulfillmentSave() async {
     _autoSaveTimer?.cancel();
-    if (_details != null) {
-      try {
-        await widget.orderRepository.updateOrderFulfillment(
-          orderId: _details!.order.id!,
-          items: _details!.items,
-        );
-      } catch (e) {
-        debugPrint('Error flushing fulfillment: $e');
-      }
+    if (_details == null) return;
+    final st = _details!.order.status;
+    if (st == OrderStatus.completed || st == OrderStatus.closed) return;
+    try {
+      await widget.orderRepository.updateOrderFulfillment(
+        orderId: _details!.order.id!,
+        items: _details!.items,
+      );
+    } catch (e) {
+      debugPrint('Error flushing fulfillment: $e');
     }
   }
 
