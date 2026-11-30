@@ -33,6 +33,14 @@ env/*.json
 android/app/google-services.json
 ios/Runner/GoogleService-Info.plist
 lib/firebase_options.dart
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+
+# Node.js & Cloud Functions
+node_modules/
+functions/node_modules/
+npm-debug.log*
 
 # IntelliJ & Android Studio
 *.iml
