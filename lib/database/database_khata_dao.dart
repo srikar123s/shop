@@ -88,7 +88,7 @@ extension DatabaseKhataDao on DatabaseHelper {
       // Apply payment to oldest pending/partial orders first
       final unpaidOrders = await txn.query(
         'orders',
-        where: "deleted_at IS NULL AND customer_id = ? AND estimate_total > paid_amount AND (LOWER(status) IN ('completed', 'closed', 'pending', 'partially completed') OR notes LIKE '%khata_debit%')",
+        where: "deleted_at IS NULL AND customer_id = ? AND estimate_total > paid_amount AND (LOWER(status) IN ('completed', 'closed') OR notes LIKE '%khata_debit%')",
         whereArgs: [customerId],
         orderBy: 'created_at ASC',
       );
@@ -170,10 +170,10 @@ extension DatabaseKhataDao on DatabaseHelper {
           SUM(estimate_total) as total_billed,
           COUNT(id) as order_count,
           MAX(created_at) as last_order_date,
-          MIN(CASE WHEN estimate_total > (paid_amount + 0.01) AND (LOWER(status) IN ('completed', 'closed', 'pending', 'partially completed')) THEN created_at ELSE NULL END) as oldest_unpaid_date
+          MIN(CASE WHEN estimate_total > (paid_amount + 0.01) AND (LOWER(status) IN ('completed', 'closed')) THEN created_at ELSE NULL END) as oldest_unpaid_date
         FROM orders
         WHERE deleted_at IS NULL
-          AND (LOWER(status) IN ('completed', 'closed', 'pending', 'partially completed') OR notes LIKE '%khata_debit%')
+          AND (LOWER(status) IN ('completed', 'closed') OR notes LIKE '%khata_debit%')
         GROUP BY customer_id
       ) b ON c.id = b.customer_id
       LEFT JOIN (
@@ -239,7 +239,7 @@ extension DatabaseKhataDao on DatabaseHelper {
           FROM orders o 
           WHERE o.customer_id = ? 
             AND o.deleted_at IS NULL
-            AND (LOWER(o.status) IN ('completed', 'closed', 'pending', 'partially completed') OR o.notes LIKE '%khata_debit%')
+            AND (LOWER(o.status) IN ('completed', 'closed') OR o.notes LIKE '%khata_debit%')
         ), 0.0) - 
         COALESCE((
           SELECT SUM(p.amount) 
@@ -288,7 +288,7 @@ extension DatabaseKhataDao on DatabaseHelper {
             FROM orders o 
             WHERE o.customer_id = c.id 
               AND o.deleted_at IS NULL
-              AND (LOWER(o.status) IN ('completed', 'closed', 'pending', 'partially completed') OR o.notes LIKE '%khata_debit%')
+              AND (LOWER(o.status) IN ('completed', 'closed') OR o.notes LIKE '%khata_debit%')
           ), 0.0) - 
           COALESCE((
             SELECT SUM(p.amount) 
@@ -345,7 +345,7 @@ extension DatabaseKhataDao on DatabaseHelper {
       FROM orders o
       WHERE o.customer_id = ? 
         AND o.deleted_at IS NULL
-        AND (LOWER(o.status) IN ('completed', 'closed', 'pending', 'partially completed') OR o.notes LIKE '%khata_debit%')
+        AND (LOWER(o.status) IN ('completed', 'closed') OR o.notes LIKE '%khata_debit%')
       ORDER BY o.created_at ASC
     ''', [customerId]);
 
@@ -464,7 +464,7 @@ extension DatabaseKhataDao on DatabaseHelper {
       SELECT id FROM orders
       WHERE customer_id = ?
         AND deleted_at IS NULL
-        AND (LOWER(status) IN ('completed', 'closed', 'pending', 'partially completed') OR notes LIKE '%khata_debit%')
+        AND (LOWER(status) IN ('completed', 'closed') OR notes LIKE '%khata_debit%')
       ORDER BY created_at ASC, id ASC
     ''', [customerId]);
 
@@ -626,7 +626,7 @@ extension DatabaseKhataDao on DatabaseHelper {
         FROM orders
         WHERE customer_id IN ($placeholders)
           AND deleted_at IS NULL
-          AND (LOWER(status) IN ('completed', 'closed', 'pending', 'partially completed') OR notes LIKE '%khata_debit%')
+          AND (LOWER(status) IN ('completed', 'closed') OR notes LIKE '%khata_debit%')
         GROUP BY customer_id
       ''', chunk);
       for (final r in billedRows) {

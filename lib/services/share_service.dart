@@ -157,10 +157,11 @@ class ShareService {
     String title = 'ORDER RECEIPT',
   }) async {
     final order = details.order;
+    final isFinalized = order.status == OrderStatus.completed || order.status == OrderStatus.closed;
     var breakdown = order.billBreakdown;
     final double calculatedTotal = details.items.fold<double>(
       0.0,
-      (sum, item) => sum + (item.unitPrice * item.quantityOrdered),
+      (sum, item) => sum + (item.unitPrice * (isFinalized ? item.quantityGiven : item.quantityOrdered)),
     );
 
     if (breakdown == null && calculatedTotal > 0) {
@@ -181,7 +182,6 @@ class ShareService {
         ? 'Bill #$customerBillNumber (${order.formattedOrderId})'
         : order.formattedOrderId;
 
-    final isFinalized = order.status == OrderStatus.completed || order.status == OrderStatus.closed;
     final itemsData = details.items.map((i) {
       final opt = i.options
           .map((o) => '${o.optionName}: ${o.optionValue}')

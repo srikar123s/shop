@@ -857,17 +857,13 @@ class OrderRepository {
       for (final item in items) {
         final status =
             _statusFromGiven(item.quantityOrdered, item.quantityGiven);
-        final notGiven = item.quantityOrdered - item.quantityGiven;
-        final procurement = notGiven > 0.001
-            ? ProcurementStatus.toProcure
-            : ProcurementStatus.notRequired;
         await txn.update(
           'order_items',
           {
             'quantity_given': item.quantityGiven,
             'unit_price': item.unitPrice,
             'status': itemStatusLabel(status),
-            'procurement_status': procurement.name,
+            'procurement_status': ProcurementStatus.notRequired.name,
             'product_snapshot': item.productSnapshot,
           },
           where: 'id = ?',
@@ -979,6 +975,7 @@ class OrderRepository {
       JOIN orders o ON oi.order_id = o.id
       LEFT JOIN customers c ON o.customer_id = c.id
       WHERE o.deleted_at IS NULL
+        AND LOWER(o.status) IN ('completed', 'closed')
         AND LOWER(oi.procurement_status) = 'toprocure'
         AND (oi.quantity_ordered - oi.quantity_given) > 0
       ORDER BY o.created_at ASC
@@ -1097,6 +1094,7 @@ class OrderRepository {
       FROM order_items oi
       JOIN orders o ON oi.order_id = o.id
       WHERE o.deleted_at IS NULL
+        AND LOWER(o.status) IN ('completed', 'closed')
         AND LOWER(oi.procurement_status) = 'toprocure'
         AND (oi.quantity_ordered - oi.quantity_given) > 0
     ''');
@@ -1118,119 +1116,13 @@ class OrderRepository {
     required int orderId,
     double? customQuantityGiven,
   }) async {
-    final orderRows = await txn.query(
-      'orders',
-      columns: ['status', 'notes', 'estimate_total'],
-      where: 'id = ?',
-      whereArgs: [orderId],
-      limit: 1,
-    );
-    final rawOrderStatus =
-        orderRows.isNotEmpty ? (orderRows.first['status'] as String? ?? '') : '';
-    final existingOrderStatus = _orderStatusFromLabel(rawOrderStatus);
-    final wasAlreadyClosed = existingOrderStatus == OrderStatus.completed ||
-        existingOrderStatus == OrderStatus.closed;
-
-    final itemRows = await txn.query(
-      'order_items',
-      where: 'id = ?',
-      whereArgs: [itemId],
-      limit: 1,
-    );
-    final ordered = itemRows.isNotEmpty
-        ? (itemRows.first['quantity_ordered'] as num).toDouble()
-        : 0.0;
-    final currentGiven = itemRows.isNotEmpty
-        ? (itemRows.first['quantity_given'] as num?)?.toDouble() ?? 0.0
-        : 0.0;
-
-    if (wasAlreadyClosed && customQuantityGiven == null) {
-      // Closed orders already billed only for delivered goods; clear procurement queue flag
-      // without changing the customer's closed invoice or delivered quantities.
-      await txn.update(
-        'order_items',
-        {'procurement_status': ProcurementStatus.notRequired.name},
-        where: 'id = ?',
-        whereArgs: [itemId],
-      );
-      return;
-    }
-
-    final effectiveGiven = customQuantityGiven ?? ordered;
-    final status = _statusFromGiven(ordered, effectiveGiven);
-    final procurementStatus = effectiveGiven < ordered
-        ? ProcurementStatus.toProcure
-        : ProcurementStatus.notRequired;
-
+    // Procurement is strictly for stock purchasing tracking:
+    // never alter order history's quantity_given, order status, or customer bills / Khata.
     await txn.update(
       'order_items',
-      {
-        'procurement_status': procurementStatus.name,
-        'quantity_given': effectiveGiven,
-        'status': itemStatusLabel(status),
-      },
+      {'procurement_status': ProcurementStatus.notRequired.name},
       where: 'id = ?',
       whereArgs: [itemId],
-    );
-
-    if (wasAlreadyClosed) {
-      return;
-    }
-
-    final allItems = await txn.query(
-      'order_items',
-      where: 'order_id = ?',
-      whereArgs: [orderId],
-    );
-    double orderedSubtotal = 0.0;
-    final itemStatuses = <ItemStatus>[];
-    for (final i in allItems) {
-      final ord = (i['quantity_ordered'] as num?)?.toDouble() ?? 0.0;
-      final giv = (i['quantity_given'] as num?)?.toDouble() ?? 0.0;
-      orderedSubtotal += _extractRowUnitPrice(i) * ord;
-      itemStatuses.add(_statusFromGiven(ord, giv));
-    }
-
-    final newOrderStatus = _calculateOrderStatus(itemStatuses);
-    final orderUpdates = <String, Object?>{
-      'status': orderStatusLabel(newOrderStatus),
-      'updated_at': DateTime.now().toIso8601String(),
-    };
-
-    if (orderRows.isNotEmpty) {
-      final existingTotal =
-          (orderRows.first['estimate_total'] as num?)?.toDouble() ?? 0.0;
-      final existingBreakdown =
-          BillBreakdown.fromJsonString(orderRows.first['notes'] as String?);
-      if ((existingTotal <= 0.01 && orderedSubtotal > 0) ||
-          (currentGiven != effectiveGiven &&
-              existingBreakdown != null &&
-              existingBreakdown.subtotal <= 0.01 &&
-              orderedSubtotal > 0)) {
-        final restoredBreakdown = existingBreakdown != null
-            ? BillBreakdown.calculate(
-                subtotal: orderedSubtotal,
-                applyGst: existingBreakdown.applyGst,
-                gstRate: existingBreakdown.gstRate,
-                otherCharges: existingBreakdown.otherCharges,
-                applyDiscount: existingBreakdown.applyDiscount,
-                discountType: existingBreakdown.discountType,
-                discountValue: existingBreakdown.discountValue,
-                customerPhone: existingBreakdown.customerPhone,
-                takenBy: existingBreakdown.takenBy,
-                note: existingBreakdown.note,
-              )
-            : BillBreakdown.calculate(subtotal: orderedSubtotal);
-        orderUpdates['estimate_total'] = restoredBreakdown.grandTotal;
-        orderUpdates['notes'] = jsonEncode(restoredBreakdown.toMap());
-      }
-    }
-
-    await txn.update(
-      'orders',
-      orderUpdates,
-      where: 'id = ?',
-      whereArgs: [orderId],
     );
   }
 
@@ -1322,9 +1214,6 @@ class OrderRepository {
   OrderStatus _calculateOrderStatus(List<ItemStatus> statuses) {
     if (statuses.isEmpty) {
       return OrderStatus.pending;
-    }
-    if (statuses.every((s) => s == ItemStatus.given)) {
-      return OrderStatus.completed;
     }
     if (statuses.every((s) => s == ItemStatus.notGiven)) {
       return OrderStatus.pending;

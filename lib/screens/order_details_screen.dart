@@ -261,6 +261,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   }
 
   Future<void> _closeOrder() async {
+    _autoSaveTimer?.cancel();
     if (_details == null || !mounted) return;
     if (!ShopSyncService.instance.canCloseOrders) return;
     if (!_ensureAllItemsPriced(actionName: 'close order')) return;
@@ -985,11 +986,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   }
 
   Future<void> _showEditBillDialog(OrderEntity order) async {
+    final isClosedOrder = order.status == OrderStatus.completed || order.status == OrderStatus.closed;
     final breakdown = order.billBreakdown ??
         BillBreakdown.calculate(
           subtotal: _details!.items.fold<double>(
             0.0,
-            (sum, i) => sum + (i.unitPrice * i.quantityOrdered),
+            (sum, i) => sum + (i.unitPrice * (isClosedOrder ? i.quantityGiven : i.quantityOrdered)),
           ),
           grandTotalOverride: order.estimateTotal,
         );
@@ -1026,7 +1028,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             final isClosed = order.status == OrderStatus.completed || order.status == OrderStatus.closed;
             final subtotal = _details!.items.fold<double>(
               0.0,
-              (sum, i) => sum + (i.unitPrice * (isClosed && i.quantityGiven > 0 ? i.quantityGiven : i.quantityOrdered)),
+              (sum, i) => sum + (i.unitPrice * (isClosed ? i.quantityGiven : i.quantityOrdered)),
             );
 
             double discountAmount = 0.0;

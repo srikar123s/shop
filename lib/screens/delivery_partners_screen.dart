@@ -188,6 +188,91 @@ class _DeliveryPartnersScreenState extends State<DeliveryPartnersScreen> {
     }
   }
 
+  Future<void> _confirmDeletePartner(DeliveryPartner partner) async {
+    final pid = partner.id;
+    if (pid == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Driver?'),
+        content: Text(
+          'Are you sure you want to delete "${partner.name}" and all their Khata entries? This action cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('CANCEL'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade600),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('DELETE'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _repo.deletePartner(pid);
+    await _loadPartners();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${partner.name} deleted.'),
+          backgroundColor: Colors.red.shade700,
+        ),
+      );
+    }
+  }
+
+  Future<void> _showPartnerOptionsSheet(DeliveryPartner partner) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 8),
+            Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.grey.shade300,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              partner.name,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(Icons.edit_outlined, color: Color(0xFF0F766E)),
+              title: const Text('Edit Driver'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _showPartnerDialog(existing: partner);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline_rounded, color: Colors.red),
+              title: const Text('Delete Driver',
+                  style: TextStyle(color: Colors.red)),
+              onTap: () {
+                Navigator.pop(ctx);
+                _confirmDeletePartner(partner);
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _callPartner(String phone) async {
     final uri = Uri(scheme: 'tel', path: phone.trim());
     if (await canLaunchUrl(uri)) {
@@ -335,6 +420,7 @@ class _DeliveryPartnersScreenState extends State<DeliveryPartnersScreen> {
                             await _loadPartners();
                           },
                           onEdit: () => _showPartnerDialog(existing: partner),
+                          onLongPress: () => _showPartnerOptionsSheet(partner),
                           onCall: (partner.phone != null &&
                                   partner.phone!.trim().isNotEmpty)
                               ? () => _callPartner(partner.phone!)
@@ -411,6 +497,7 @@ class _PartnerCard extends StatelessWidget {
     required this.currency,
     required this.onTap,
     required this.onEdit,
+    this.onLongPress,
     this.onCall,
   });
 
@@ -418,6 +505,7 @@ class _PartnerCard extends StatelessWidget {
   final NumberFormat currency;
   final VoidCallback onTap;
   final VoidCallback onEdit;
+  final VoidCallback? onLongPress;
   final VoidCallback? onCall;
 
   @override
@@ -446,6 +534,7 @@ class _PartnerCard extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Row(

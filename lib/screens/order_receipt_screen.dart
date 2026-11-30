@@ -174,7 +174,7 @@ class _OrderReceiptScreenState extends State<OrderReceiptScreen> {
       }
       final opts = distinctOpts.join(', ');
       final isClosed = order.status == OrderStatus.completed || order.status == OrderStatus.closed;
-      final displayQty = (isClosed && item.quantityGiven > 0) ? item.quantityGiven : item.quantityOrdered;
+      final displayQty = isClosed ? item.quantityGiven : item.quantityOrdered;
       final qtyStr = displayQty % 1 == 0
           ? displayQty.toInt().toString()
           : displayQty.toString();

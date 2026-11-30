@@ -310,23 +310,10 @@ class _DeliveryPartnerPassbookScreenState
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'Pay Per Box',
-                        style: TextStyle(
-                            fontSize: 18, fontWeight: FontWeight.w800),
-                      ),
-                      Text(
-                        'Earned: ₹${_currency.format(totalEarned)}',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.indigo.shade700,
-                        ),
-                      ),
-                    ],
+                  const Text(
+                    'Pay Per Box',
+                    style: TextStyle(
+                        fontSize: 18, fontWeight: FontWeight.w800),
                   ),
                   const SizedBox(height: 14),
 
@@ -371,23 +358,61 @@ class _DeliveryPartnerPassbookScreenState
                   ),
                   const SizedBox(height: 12),
 
-                  // Total Boxes
-                  TextField(
-                    controller: totalBoxesCtrl,
-                    keyboardType: TextInputType.number,
-                    onChanged: (_) =>
-                        setSheetState(() => manualTotalEdited = true),
-                    decoration: InputDecoration(
-                      labelText: 'Total No. of Boxes',
-                      hintText: 'e.g. 15',
-                      prefixIcon: const Icon(Icons.inventory_2_outlined),
-                      border: const OutlineInputBorder(),
-                      helperText: (manualTotalEdited &&
-                              enteredTotalBoxes != tierBoxSum &&
-                              tierBoxSum > 0)
-                          ? 'Rate breakdown sums to $tierBoxSum boxes (Total entered: $enteredTotalBoxes)'
-                          : null,
-                    ),
+                  // Total Boxes + Earned Total beside it
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: totalBoxesCtrl,
+                          keyboardType: TextInputType.number,
+                          onChanged: (_) =>
+                              setSheetState(() => manualTotalEdited = true),
+                          decoration: InputDecoration(
+                            labelText: 'Total No. of Boxes',
+                            hintText: 'e.g. 15',
+                            prefixIcon: const Icon(Icons.inventory_2_outlined),
+                            border: const OutlineInputBorder(),
+                            helperText: (manualTotalEdited &&
+                                    enteredTotalBoxes != tierBoxSum &&
+                                    tierBoxSum > 0)
+                                ? 'Rate breakdown sums to $tierBoxSum boxes (Total entered: $enteredTotalBoxes)'
+                                : null,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: Colors.indigo.shade50,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.indigo.shade200),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              'Total',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.indigo.shade600,
+                              ),
+                            ),
+                            Text(
+                              '₹${_currency.format(totalEarned)}',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w900,
+                                color: Colors.indigo.shade700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 14),
 

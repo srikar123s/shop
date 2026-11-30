@@ -784,9 +784,13 @@ class _ShopSyncScreenState extends State<ShopSyncScreen> {
                               },
                               verificationFailed: (e) {
                                 if (ctx.mounted) {
+                                  final rawMsg = e.message ?? e.code;
+                                  final friendlyMsg = rawMsg.contains('CONFIGURATION_NOT_FOUND')
+                                      ? 'Phone OTP is not configured in Firebase Console (enable Phone Sign-In and add your app SHA-1/SHA-256 fingerprints).'
+                                      : rawMsg;
                                   setDState(() {
                                     sendingOtp = false;
-                                    dialogError = e.message ?? e.code;
+                                    dialogError = friendlyMsg;
                                   });
                                 }
                               },
