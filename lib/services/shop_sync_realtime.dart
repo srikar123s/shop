@@ -17,6 +17,7 @@ extension ShopSyncRealtimeExtension on ShopSyncService {
     StorageMonitorService.instance.startListening(shopCode);
 
     // 1. Orders live stream
+    var isInitialOrdersSnapshot = true;
     _ordersSub = firestore
         .collection('shops')
         .doc(shopCode)
@@ -24,6 +25,7 @@ extension ShopSyncRealtimeExtension on ShopSyncService {
         .snapshots()
         .listen((snapshot) async {
       final db = await _dbHelper.database;
+      final skipNotificationForInitial = isInitialOrdersSnapshot;
       for (final change in snapshot.docChanges) {
         if (change.type == DocumentChangeType.added ||
             change.type == DocumentChangeType.modified) {
@@ -32,7 +34,8 @@ extension ShopSyncRealtimeExtension on ShopSyncService {
           if (data['lastUpdatedByDevice'] == _deviceId) continue;
           try {
             final res = await _upsertSyncedOrder(db, change.doc.id, data);
-            if (res.isNew &&
+            if (!skipNotificationForInitial &&
+                res.isNew &&
                 !snapshot.metadata.isFromCache &&
                 data['lastUpdatedByDevice'] != _deviceId) {
               final rawNotes = data['notes'] as String?;
@@ -45,9 +48,11 @@ extension ShopSyncRealtimeExtension on ShopSyncService {
               final cloudOrderNum = (data['order_number'] as num?)?.toInt() ??
                   (data['id'] as num?)?.toInt();
               final createdAt = DateTime.tryParse(data['created_at'] as String? ?? '');
-              final isRecentOrder = createdAt == null ||
-                  DateTime.now().difference(createdAt).inMinutes.abs() <= 15;
-              if (isRecentOrder) {
+              final isLiveAfterStart = createdAt != null &&
+                  createdAt.isAfter(
+                    _realtimeListenersStartedAt.subtract(const Duration(seconds: 30)),
+                  );
+              if (isLiveAfterStart) {
                 final estTotal = (data['estimate_total'] as num?)?.toDouble() ?? 0.0;
                 final totalStr = estTotal > 0 ? ' (₹ ${estTotal.toStringAsFixed(0)})' : '';
                 final formattedOrderNum =
@@ -65,6 +70,9 @@ extension ShopSyncRealtimeExtension on ShopSyncService {
             debugPrint('Error applying remote order ${change.doc.id}: $e');
           }
         }
+      }
+      if (!snapshot.metadata.isFromCache) {
+        isInitialOrdersSnapshot = false;
       }
       _lastSyncTime = DateTime.now();
       _scheduleDebouncedNotify();
@@ -187,23 +195,29 @@ extension ShopSyncRealtimeExtension on ShopSyncService {
       }
     });
 
-    // 7. Multi-device live broadcast alert stream (ignore historical queue entries)
+    // 7. Multi-device live broadcast alert stream (ignore historical queue entries & initial snapshot)
+    var isInitialNotifSnapshot = true;
     _notifSub = firestore
         .collection('shops')
         .doc(shopCode)
         .collection('outbound_notifications')
         .where(
           'created_at',
-          isGreaterThanOrEqualTo: Timestamp.fromDate(
-            _realtimeListenersStartedAt.subtract(const Duration(minutes: 2)),
-          ),
+          isGreaterThanOrEqualTo: Timestamp.fromDate(_realtimeListenersStartedAt),
         )
         .snapshots()
         .listen((snapshot) {
+      final skipInitial = isInitialNotifSnapshot;
+      if (!snapshot.metadata.isFromCache) {
+        isInitialNotifSnapshot = false;
+      }
+      if (skipInitial || snapshot.metadata.isFromCache) return;
       for (final change in snapshot.docChanges) {
         if (change.type == DocumentChangeType.added) {
           final data = change.doc.data();
-          if (data != null && data['sender_device_id'] != _deviceId) {
+          if (data != null &&
+              data['sender_device_id'] != _deviceId &&
+              data['dispatched'] != true) {
             unawaited(AppNotificationService.instance.showLiveOrderNotification(
               title: data['title'] ?? 'Shop Alert',
               body: data['body'] ?? '',

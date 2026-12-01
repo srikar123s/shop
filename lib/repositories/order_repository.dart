@@ -814,20 +814,16 @@ class OrderRepository {
       boxCount: (orderRow['box_count'] as num?)?.toInt() ?? 0,
     );
 
-    // Auto-heal if billBreakdown subtotal is 0 but items have non-zero prices
+    // Auto-heal only for legacy/open orders missing a computed BillBreakdown
+    final isClosedOrder = order.status == OrderStatus.completed ||
+        order.status == OrderStatus.closed;
     final hasItemsWithPrices = items.any((i) => i.unitPrice > 0);
-    if (hasItemsWithPrices && (breakdown == null || breakdown.subtotal == 0)) {
-      double correctedSubtotal = 0;
-      if (order.status == OrderStatus.completed) {
-        final hasGiven = items.any((i) => i.quantityGiven > 0);
-        if (hasGiven) {
-          correctedSubtotal = items.fold(0.0, (sum, i) => sum + i.unitPrice * i.quantityGiven);
-        } else {
-          correctedSubtotal = items.fold(0.0, (sum, i) => sum + i.unitPrice * i.quantityOrdered);
-        }
-      } else {
-        correctedSubtotal = items.fold(0.0, (sum, i) => sum + i.unitPrice * i.quantityOrdered);
-      }
+    if (hasItemsWithPrices &&
+        ((!isClosedOrder && (breakdown == null || breakdown.subtotal == 0)) ||
+            (isClosedOrder && breakdown == null))) {
+      final correctedSubtotal = isClosedOrder
+          ? items.fold(0.0, (sum, i) => sum + i.unitPrice * i.quantityGiven)
+          : items.fold(0.0, (sum, i) => sum + i.unitPrice * i.quantityOrdered);
 
       if (correctedSubtotal > 0) {
         final healedBreakdown = BillBreakdown.calculate(

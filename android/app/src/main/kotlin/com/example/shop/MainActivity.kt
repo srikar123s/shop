@@ -80,6 +80,16 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     result.success(true)
                 }
+                "isDedupeSlotNotified" -> {
+                    val key = call.argument<String>("key")
+                    val slot = call.argument<String>("slot")
+                    val notified = if (!key.isNullOrBlank() && !slot.isNullOrBlank()) {
+                        ShopNotificationConfig.isDedupeSlotAlreadyNotified(applicationContext, key, slot)
+                    } else {
+                        false
+                    }
+                    result.success(notified)
+                }
                 "getInitialPayload" -> {
                     result.success(ShopNotificationConfig.consumePendingLaunchPayload(applicationContext))
                 }

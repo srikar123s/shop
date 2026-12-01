@@ -243,7 +243,8 @@ object ShopNotificationConfig {
                 """
                 SELECT o.id, o.created_at
                 FROM orders o
-                WHERE UPPER(o.status) NOT IN ('COMPLETED', 'CLOSED')
+                WHERE o.deleted_at IS NULL
+                  AND UPPER(o.status) NOT IN ('COMPLETED', 'CLOSED')
                   AND EXISTS (
                     SELECT 1 FROM order_items oi
                     WHERE oi.order_id = o.id
@@ -275,7 +276,9 @@ object ShopNotificationConfig {
                 SELECT COUNT(oi.id) as cnt
                 FROM order_items oi
                 JOIN orders o ON oi.order_id = o.id
-                WHERE LOWER(oi.procurement_status) = 'toprocure'
+                WHERE o.deleted_at IS NULL
+                  AND LOWER(o.status) IN ('completed', 'closed')
+                  AND LOWER(oi.procurement_status) = 'toprocure'
                   AND (oi.quantity_ordered - oi.quantity_given) > 0
                 """.trimIndent(),
                 null,
@@ -414,11 +417,11 @@ object ShopNotificationConfig {
             val dayPrefix =
                 "${nowCal.get(Calendar.YEAR)}-${nowCal.get(Calendar.MONTH) + 1}-${nowCal.get(Calendar.DAY_OF_MONTH)}"
 
-            // Overdue alert whenever old orders (>3 days) exist
+            // Overdue alert whenever old orders (>3 days) exist (max once per day)
             if (metrics.oldPendingCount > 0 &&
                 (triggerType == "pending" || triggerType == "morning_checks" || triggerType == "periodic_watchdog")
             ) {
-                val overdueSlot = "$dayPrefix-overdue-$nowHour"
+                val overdueSlot = "$dayPrefix-overdue"
                 if (!isDedupeSlotAlreadyNotified(context, "notif_overdue", overdueSlot)) {
                     showNativeNotification(
                         context = context,

@@ -263,28 +263,31 @@ void main() {
       expect(details!.order.status, OrderStatus.pending);
       expect(details.order.estimateTotal, 1180.0);
 
-      // getProcurementItems reads updated unit_price and options
+      // Open (unclosed) orders must NOT appear in the procurement list yet
       var procItems = await orderRepo.getProcurementItems();
-      expect(procItems.length, 1);
-      expect(procItems.first.unitPrice, 100.0);
-      expect(procItems.first.options, contains('size: 10mm'));
+      expect(procItems, isEmpty);
 
-      // Update unit_price on an unpriced custom item and verify DB unit_price + procurement
+      // Update unit_price on an open order, then close with delivered items only
       await orderRepo.updateOrderFulfillment(
         orderId: orderId,
         items: [item.copyWith(quantityGiven: 0, unitPrice: 150.0)],
       );
-      procItems = await orderRepo.getProcurementItems();
-      expect(procItems.first.unitPrice, 150.0);
       details = await orderRepo.getOrderDetails(orderId);
       expect(details!.order.estimateTotal, 1770.0); // 1500 + 18% GST
 
-      // Mark procured on open order completes order with accurate ₹1,770 total
+      await orderRepo.closeOrderWithDeliveredItemsOnly(orderId: orderId);
+      procItems = await orderRepo.getProcurementItems();
+      expect(procItems.length, 1);
+      expect(procItems.first.unitPrice, 150.0);
+      expect(procItems.first.options, contains('size: 10mm'));
+
+      // Marking procured clears procurement queue without altering order history given qty or bill
       await orderRepo.markItemAsProcured(itemId: item.id!, orderId: orderId);
+      expect(await orderRepo.getProcurementItems(), isEmpty);
       details = await orderRepo.getOrderDetails(orderId);
       expect(details!.order.status, OrderStatus.completed);
-      expect(details.order.estimateTotal, 1770.0);
-      expect(details.items.first.quantityGiven, 10);
+      expect(details.order.estimateTotal, 0.0);
+      expect(details.items.first.quantityGiven, 0.0);
     });
 
     test('closeOrderWithDeliveredItemsOnly bills delivered goods and post-close procure preserves bill', () async {
@@ -492,6 +495,7 @@ void main() {
         ),
         estimateTotal: 1000.0,
       );
+      await orderRepo.closeOrderWithAllGiven(orderId);
 
       // ₹600 paid in Cash on the order, then same-day ₹300 recovered in UPI via Khata, ₹100 by Cheque
       await dbHelper.recordOrderPayment(
@@ -729,6 +733,7 @@ void main() {
         ),
         estimateTotal: 500,
       );
+      await orderRepo.closeOrderWithAllGiven(orderId);
       await dbHelper.recordOrderPayment(orderId: orderId, paidAmount: 200, paymentMode: 'upi');
 
       final khataDtos = await dbHelper.getTypedCustomerKhataList();
@@ -1002,6 +1007,7 @@ void main() {
       expect(details!.items.length, 2);
       expect(details.items[0].options.length, 2);
       expect(details.items[1].options.single.optionValue, '2 inch');
+      await orderRepo.closeOrderWithAllGiven(orderId1);
 
       // Soft-delete an order and confirm it is excluded from Khata, Procurement & Analytics
       final deletedOrderId = await orderRepo.createOrder(

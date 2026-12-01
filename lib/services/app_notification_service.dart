@@ -134,16 +134,11 @@ class AppNotificationService {
       debugPrint('Error rescheduling background notifications: $e');
     });
 
-    // Periodic foreground check every 5 minutes
+    // Periodic foreground check every 5 minutes (does NOT run on startup so opening the app never blasts alerts)
     _periodicTimer?.cancel();
     _periodicTimer = Timer.periodic(const Duration(minutes: 5), (_) {
       checkAndNotify();
     });
-
-    // Check startup notification status
-    unawaited(checkAndNotify().catchError((e) {
-      debugPrint('Error running startup notification check: $e');
-    }));
   }
 
   /// Checks whether the app was cold-started by tapping a native background notification.
@@ -1087,6 +1082,27 @@ class AppNotificationService {
     } catch (_) {}
   }
 
+  Future<bool> _isSlotAlreadyNotified(
+    SharedPreferences prefs,
+    String flutterKey,
+    String nativeKey,
+    String slot,
+  ) async {
+    if (prefs.getString(flutterKey) == slot) return true;
+    if (!_isAndroid) return false;
+    try {
+      final nativeDone = await _nativeChannel.invokeMethod<bool>(
+        'isDedupeSlotNotified',
+        {'key': nativeKey, 'slot': slot},
+      );
+      if (nativeDone == true) {
+        await prefs.setString(flutterKey, slot);
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
   /// Checks order, procurement, daily report, and price caution according to user schedule.
   Future<void> checkAndNotify({bool force = false}) async {
     try {
@@ -1100,12 +1116,16 @@ class AppNotificationService {
       final orderRepo = OrderRepository(DatabaseHelper.instance);
       final stats = await orderRepo.getPendingAndProcurementStats();
 
-      // 1. URGENT OVERDUE ORDERS CHECK (>3 days old)
+      // 1. URGENT OVERDUE ORDERS CHECK (>3 days old, max once per day)
       if (stats.oldPendingCount > 0) {
-        final overdueSlot = '$dayPrefix-overdue-${now.hour}';
+        final overdueSlot = '$dayPrefix-overdue';
         if (force ||
-            prefs.getString('${_prefLastNotifiedKey}_overdue') !=
-                overdueSlot) {
+            !(await _isSlotAlreadyNotified(
+              prefs,
+              '${_prefLastNotifiedKey}_overdue',
+              'notif_overdue',
+              overdueSlot,
+            ))) {
           await _showOverdueNotification(
               stats.oldPendingCount, stats.pendingCount);
           await prefs.setString(
@@ -1125,16 +1145,22 @@ class AppNotificationService {
           if (mode == 'hourly') {
             if (now.hour >= 7 && now.hour <= 21) {
               pendingSlot = '$dayPrefix-pending-hourly-${now.hour}';
-              shouldNotifyPending = prefs.getString(
-                      '${_prefLastNotifiedKey}_pending_$pendingSlot') !=
-                  pendingSlot;
+              shouldNotifyPending = !(await _isSlotAlreadyNotified(
+                prefs,
+                '${_prefLastNotifiedKey}_pending_$pendingSlot',
+                'notif_pending_$pendingSlot',
+                pendingSlot,
+              ));
             }
           } else if (_isTwoHourMode(mode)) {
             if (now.hour >= 8 && now.hour <= 20 && now.hour % 2 == 0) {
               pendingSlot = '$dayPrefix-pending-2hr-${now.hour}';
-              shouldNotifyPending = prefs.getString(
-                      '${_prefLastNotifiedKey}_pending_$pendingSlot') !=
-                  pendingSlot;
+              shouldNotifyPending = !(await _isSlotAlreadyNotified(
+                prefs,
+                '${_prefLastNotifiedKey}_pending_$pendingSlot',
+                'notif_pending_$pendingSlot',
+                pendingSlot,
+              ));
             }
           } else {
             final times = await getPendingOrdersTimes();
@@ -1144,9 +1170,12 @@ class AppNotificationService {
               if ((nowTotal - targetTotal).abs() <= 15 &&
                   nowTotal >= targetTotal - 1) {
                 pendingSlot = '$dayPrefix-pending-${t.hour}:${t.minute}';
-                shouldNotifyPending = prefs.getString(
-                        '${_prefLastNotifiedKey}_pending_$pendingSlot') !=
-                    pendingSlot;
+                shouldNotifyPending = !(await _isSlotAlreadyNotified(
+                  prefs,
+                  '${_prefLastNotifiedKey}_pending_$pendingSlot',
+                  'notif_pending_$pendingSlot',
+                  pendingSlot,
+                ));
                 break;
               }
             }
@@ -1204,9 +1233,12 @@ class AppNotificationService {
             if ((nowTotal - targetTotal).abs() <= 15 &&
                 nowTotal >= targetTotal - 1) {
               procureSlot = '$dayPrefix-procure-${t.hour}:${t.minute}';
-              shouldNotifyProcure = prefs.getString(
-                      '${_prefLastNotifiedKey}_procure_$procureSlot') !=
-                  procureSlot;
+              shouldNotifyProcure = !(await _isSlotAlreadyNotified(
+                prefs,
+                '${_prefLastNotifiedKey}_procure_$procureSlot',
+                'notif_procure_$procureSlot',
+                procureSlot,
+              ));
               break;
             }
           }
@@ -1245,8 +1277,12 @@ class AppNotificationService {
         bool shouldNotifyReport = force ||
             ((nowTotal - targetTotal).abs() <= 15 &&
                 nowTotal >= targetTotal - 1 &&
-                prefs.getString('${_prefLastNotifiedKey}_report') !=
-                    reportSlot);
+                !(await _isSlotAlreadyNotified(
+                  prefs,
+                  '${_prefLastNotifiedKey}_report',
+                  'notif_report',
+                  reportSlot,
+                )));
 
         if (shouldNotifyReport) {
           final db = await DatabaseHelper.instance.database;
@@ -1292,8 +1328,12 @@ class AppNotificationService {
           final priceCautionSlot = '$dayPrefix-price-caution';
           if (staleCount > 0 &&
               (force ||
-                  prefs.getString('${_prefLastNotifiedKey}_price_caution') !=
-                      priceCautionSlot)) {
+                  !(await _isSlotAlreadyNotified(
+                    prefs,
+                    '${_prefLastNotifiedKey}_price_caution',
+                    'notif_price_caution',
+                    priceCautionSlot,
+                  )))) {
             await _showStalePriceNotification(staleCount, cautionDays);
             await prefs.setString(
                 '${_prefLastNotifiedKey}_price_caution', priceCautionSlot);

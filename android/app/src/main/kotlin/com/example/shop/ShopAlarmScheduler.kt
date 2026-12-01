@@ -299,6 +299,7 @@ object ShopAlarmScheduler {
     fun ensurePeriodicJobScheduled(context: Context) {
         val cfg = ShopNotificationConfig.loadConfig(context)
         if (!cfg.enabled) return
+        if (isPeriodicJobScheduled(context)) return
         val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler
             ?: return
 
