@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -20,6 +19,9 @@ class ShareService {
     final breakdown = billBreakdown ??
         BillBreakdown.calculate(
           subtotal: subtotal,
+          applyDiscount: draftOrder.applyDiscount,
+          discountType: draftOrder.discountType,
+          discountValue: draftOrder.discountValue,
           applyGst: draftOrder.applyGst,
           gstRate: draftOrder.gstRate,
           otherCharges: draftOrder.otherCharges,
@@ -69,36 +71,44 @@ class ShareService {
   static Future<void> shareOrderDetails(
     OrderDetails details, {
     int? customerBillNumber,
+    bool? useGivenQuantities,
   }) async {
     final order = details.order;
-    double calculatedTotal = 0;
+    final resolved =
+        details.resolveBillForShare(useGivenQuantities: useGivenQuantities);
 
-    final itemsData = details.items.map((item) {
+    final itemsData = List.generate(resolved.items.length, (i) {
+      final item = resolved.items[i];
+      final effectiveQty = resolved.quantities[i];
       final seenOpts = <String>{};
       final distinctOpts = <String>[];
       for (final e in item.options) {
-        final k = '${e.optionName.trim().toLowerCase()}:${e.optionValue.trim().toLowerCase()}';
+        final k =
+            '${e.optionName.trim().toLowerCase()}:${e.optionValue.trim().toLowerCase()}';
         if (e.optionName.trim().isNotEmpty && seenOpts.add(k)) {
           distinctOpts.add('${e.optionName}: ${e.optionValue}');
         }
       }
-      final opts = distinctOpts.join(', ');
-      final isFinalizedOrder = order.status == OrderStatus.completed || order.status == OrderStatus.closed;
-      final effectiveQty = isFinalizedOrder ? item.quantityGiven : item.quantityOrdered;
-      final qtyStr = effectiveQty % 1 == 0 ? effectiveQty.toInt().toString() : effectiveQty.toString();
-      
-      double price = item.unitPrice > 0 ? item.unitPrice : 0.0;
-      if (price <= 0) {
-        try {
-          final snapshot = jsonDecode(item.productSnapshot) as Map<String, dynamic>;
-          if (snapshot.containsKey('unitPrice') && snapshot['unitPrice'] != null) {
-            price = (snapshot['unitPrice'] as num).toDouble();
-          }
-        } catch (_) {}
+      if (resolved.isUsingGivenQuantities &&
+          !resolved.isFinalized &&
+          effectiveQty < item.quantityOrdered) {
+        final shortQty =
+            (item.quantityOrdered - effectiveQty).clamp(0.0, item.quantityOrdered);
+        final oStr = item.quantityOrdered % 1 == 0
+            ? item.quantityOrdered.toInt().toString()
+            : item.quantityOrdered.toString();
+        final sStr = shortQty % 1 == 0
+            ? shortQty.toInt().toString()
+            : shortQty.toString();
+        distinctOpts.add('Ordered $oStr, Short $sStr');
       }
+      final opts = distinctOpts.join(', ');
+      final qtyStr = effectiveQty % 1 == 0
+          ? effectiveQty.toInt().toString()
+          : effectiveQty.toString();
 
+      final price = item.unitPrice;
       final amount = price * effectiveQty;
-      calculatedTotal += amount;
 
       return {
         'name': item.itemName,
@@ -107,26 +117,20 @@ class ShareService {
         'price': price,
         'amount': amount,
       };
-    }).toList();
+    });
 
-    var breakdown = order.billBreakdown;
-    if (breakdown == null || (breakdown.subtotal == 0 && calculatedTotal > 0)) {
-      breakdown = BillBreakdown.calculate(
-        subtotal: calculatedTotal,
-        applyGst: breakdown?.applyGst ?? false,
-        gstRate: breakdown?.gstRate ?? 18.0,
-        otherCharges: breakdown?.otherCharges ?? const [],
-        note: breakdown?.note,
-      );
-    }
-    final finalTotal = breakdown.grandTotal > 0 ? breakdown.grandTotal : (order.estimateTotal > 0 ? order.estimateTotal : calculatedTotal);
+    final breakdown = resolved.breakdown;
+    final finalTotal = resolved.grandTotal;
+    final title = resolved.isFinalized
+        ? 'ORDER RECEIPT'
+        : (resolved.isUsingGivenQuantities ? 'LIVE ESTIMATE' : 'ORDER ESTIMATE');
 
     final billLabel = customerBillNumber != null
         ? 'Bill #$customerBillNumber (${order.formattedOrderId})'
         : order.formattedOrderId;
     try {
       final imageFiles = await _generateEstimateImages(
-        title: 'ORDER RECEIPT',
+        title: title,
         orderId: billLabel,
         customerName: order.customerNameSnapshot,
         phone: '',
@@ -148,6 +152,7 @@ class ShareService {
         details,
         billBreakdown: breakdown,
         customerBillNumber: customerBillNumber,
+        useGivenQuantities: useGivenQuantities,
       );
     }
   }
@@ -157,38 +162,24 @@ class ShareService {
     OrderDetails details, {
     int? customerBillNumber,
     String title = 'ORDER RECEIPT',
+    bool? useGivenQuantities,
   }) async {
     final order = details.order;
-    final isFinalized = order.status == OrderStatus.completed || order.status == OrderStatus.closed;
-    var breakdown = order.billBreakdown;
-    final double calculatedTotal = details.items.fold<double>(
-      0.0,
-      (sum, item) => sum + (item.unitPrice * (isFinalized ? item.quantityGiven : item.quantityOrdered)),
-    );
-
-    if (breakdown == null && calculatedTotal > 0) {
-      breakdown = BillBreakdown(
-        subtotal: calculatedTotal,
-        grandTotal: calculatedTotal,
-        applyGst: false,
-        gstRate: 18.0,
-        otherCharges: const [],
-      );
-    }
-
-    final double finalTotal = (breakdown != null && breakdown.grandTotal > 0)
-        ? breakdown.grandTotal
-        : (order.estimateTotal > 0 ? order.estimateTotal : calculatedTotal);
+    final resolved =
+        details.resolveBillForShare(useGivenQuantities: useGivenQuantities);
+    final breakdown = resolved.breakdown;
+    final double finalTotal = resolved.grandTotal;
 
     final billLabel = customerBillNumber != null
         ? 'Bill #$customerBillNumber (${order.formattedOrderId})'
         : order.formattedOrderId;
 
-    final itemsData = details.items.map((i) {
+    final itemsData = List.generate(resolved.items.length, (idx) {
+      final i = resolved.items[idx];
+      final effectiveQty = resolved.quantities[idx];
       final opt = i.options
           .map((o) => '${o.optionName}: ${o.optionValue}')
           .join(', ');
-      final effectiveQty = isFinalized ? i.quantityGiven : i.quantityOrdered;
       final qtyFormatted = effectiveQty % 1 == 0
           ? '${effectiveQty.toInt()} ${i.unit}'
           : '$effectiveQty ${i.unit}';
@@ -201,7 +192,7 @@ class ShareService {
         'price': i.unitPrice,
         'amount': i.unitPrice * effectiveQty,
       };
-    }).toList();
+    });
 
     return _generateEstimateImages(
       title: title,
@@ -213,6 +204,53 @@ class ShareService {
       grandTotal: finalTotal,
       billBreakdown: breakdown,
     );
+  }
+
+  /// Resolves whether an Order History share/PDF should use `quantityGiven` (`true`)
+  /// or `quantityOrdered` (`false`). Returns `null` if user cancelled.
+  static Future<bool?> resolveUseGivenForOpenOrder(
+    BuildContext context,
+    OrderDetails details, {
+    required Future<void> Function() onMarkAllGiven,
+  }) async {
+    final isFinalized = details.order.status == OrderStatus.completed ||
+        details.order.status == OrderStatus.closed;
+    if (isFinalized || details.hasAnyGivenQuantity) {
+      return true;
+    }
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('No Items Marked as Given'),
+        content: const Text(
+          'Currently 0 items are marked as given. Tap "All Given & Share" to mark all items delivered, or share the full ordered estimate.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'cancel'),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'ordered'),
+            child: const Text('Ordered Estimate'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF0F766E),
+            ),
+            onPressed: () => Navigator.pop(ctx, 'all_given'),
+            child: const Text('All Given & Share'),
+          ),
+        ],
+      ),
+    );
+
+    if (action == null || action == 'cancel') return null;
+    if (action == 'ordered') return false;
+    await onMarkAllGiven();
+    return true;
   }
 
   static Future<List<File>> _generateEstimateImages({
@@ -659,10 +697,13 @@ class ShareService {
     OrderDetails details, {
     BillBreakdown? billBreakdown,
     int? customerBillNumber,
+    bool? useGivenQuantities,
   }) async {
     final shopName = ShopCustomizationService.instance.shopName;
     final order = details.order;
-    final breakdown = billBreakdown ?? order.billBreakdown;
+    final resolved =
+        details.resolveBillForShare(useGivenQuantities: useGivenQuantities);
+    final breakdown = billBreakdown ?? resolved.breakdown;
     final buffer = StringBuffer();
     final billTitle = customerBillNumber != null
         ? 'BILL #$customerBillNumber (${order.formattedOrderId})'
@@ -672,8 +713,9 @@ class ShareService {
     buffer.writeln(
         'Date: ${DateFormat('dd MMM yyyy, hh:mm a').format(order.createdAt)}');
     buffer.writeln('--------------------------------');
-    for (int i = 0; i < details.items.length; i++) {
-      final item = details.items[i];
+    for (int i = 0; i < resolved.items.length; i++) {
+      final item = resolved.items[i];
+      final effectiveQty = resolved.quantities[i];
       final seenOpts = <String>{};
       final distinctOpts = <String>[];
       for (final e in item.options) {
@@ -682,10 +724,21 @@ class ShareService {
           distinctOpts.add('${e.optionName}: ${e.optionValue}');
         }
       }
+      if (resolved.isUsingGivenQuantities &&
+          !resolved.isFinalized &&
+          effectiveQty < item.quantityOrdered) {
+        final shortQty =
+            (item.quantityOrdered - effectiveQty).clamp(0.0, item.quantityOrdered);
+        final oStr = item.quantityOrdered % 1 == 0
+            ? item.quantityOrdered.toInt().toString()
+            : item.quantityOrdered.toString();
+        final sStr = shortQty % 1 == 0
+            ? shortQty.toInt().toString()
+            : shortQty.toString();
+        distinctOpts.add('Ordered $oStr, Short $sStr');
+      }
       final opts = distinctOpts.join(', ');
       final optsStr = opts.isNotEmpty ? ' ($opts)' : '';
-      final isFinalized = order.status == OrderStatus.completed || order.status == OrderStatus.closed;
-      final effectiveQty = isFinalized ? item.quantityGiven : item.quantityOrdered;
       final orderedStr = effectiveQty % 1 == 0
           ? effectiveQty.toInt().toString()
           : effectiveQty.toString();
@@ -696,10 +749,9 @@ class ShareService {
           '${i + 1}. *${item.itemName}*$optsStr - $orderedStr ${item.unit}$priceStr');
     }
     buffer.writeln('--------------------------------');
-    if (breakdown != null &&
-        (breakdown.applyDiscount ||
-            breakdown.applyGst ||
-            breakdown.otherCharges.isNotEmpty)) {
+    if (breakdown.applyDiscount ||
+        breakdown.applyGst ||
+        breakdown.otherCharges.isNotEmpty) {
       buffer.writeln(
           'Items Subtotal: ₹${breakdown.subtotal.toStringAsFixed(2)}');
       if (breakdown.applyDiscount && breakdown.discountAmount > 0) {
@@ -721,11 +773,11 @@ class ShareService {
       }
       buffer.writeln('--------------------------------');
     }
-    if (order.estimateTotal > 0) {
+    if (resolved.grandTotal > 0) {
       buffer.writeln(
-          '💰 *Total Amount: ₹${order.estimateTotal.toStringAsFixed(2)}*');
+          '💰 *Total Amount: ₹${resolved.grandTotal.toStringAsFixed(2)}*');
     }
-    if (breakdown?.note != null && breakdown!.note!.isNotEmpty) {
+    if (breakdown.note != null && breakdown.note!.isNotEmpty) {
       buffer.writeln('📝 *Note:* ${breakdown.note}');
     }
     final liveUrl = ShopSyncService.instance.liveRateCardUrl;

@@ -411,6 +411,98 @@ void main() {
       const excessAdvance = amountPaid - balanceDue;
       expect(excessAdvance, 300.0);
     });
+
+    test('resolveBillForShare handles Preview (ordered), Order History (shortages), and Khata (final delivered)', () {
+      final breakdown = BillBreakdown.calculate(
+        subtotal: 2000.0,
+        applyGst: true,
+        gstRate: 18.0,
+      );
+      final pendingOrder = OrderEntity(
+        id: 10,
+        customerId: 1,
+        customerNameSnapshot: 'Ravi Builders',
+        createdAt: DateTime(2026, 12, 2),
+        status: OrderStatus.partiallyCompleted,
+        estimateTotal: breakdown.grandTotal, // 2360.0
+        notes: jsonEncode(breakdown.toMap()),
+      );
+      final items = [
+        OrderItemEntity(
+          id: 1,
+          orderId: 10,
+          itemName: 'Cement Bag',
+          quantityOrdered: 10,
+          quantityGiven: 7, // 3 short!
+          unit: 'Bag',
+          status: ItemStatus.partial,
+          isOtherItem: false,
+          procurementStatus: ProcurementStatus.notRequired,
+          productSnapshot: jsonEncode({'unitPrice': 100.0}),
+        ),
+        OrderItemEntity(
+          id: 2,
+          orderId: 10,
+          itemName: 'Steel Rod',
+          quantityOrdered: 5,
+          quantityGiven: 0, // 5 short (none given)
+          unit: 'Bundle',
+          status: ItemStatus.notGiven,
+          isOtherItem: false,
+          procurementStatus: ProcurementStatus.notRequired,
+          productSnapshot: jsonEncode({'unitPrice': 200.0}),
+        ),
+      ];
+
+      final pendingDetails = OrderDetails(order: pendingOrder, items: items);
+
+      // Situation 1: Creation / Preview -> counts all added/ordered items (2000 + 18% = 2360)
+      final previewResolved =
+          pendingDetails.resolveBillForShare(useGivenQuantities: false);
+      expect(previewResolved.items.length, 2);
+      expect(previewResolved.quantities, [10.0, 5.0]);
+      expect(previewResolved.breakdown.subtotal, 2000.0);
+      expect(previewResolved.grandTotal, 2360.0);
+
+      // Situation 2: Order History before closing -> reflects short items (7 Cement = 700 + 18% = 826)
+      final historyResolved =
+          pendingDetails.resolveBillForShare(useGivenQuantities: true);
+      expect(historyResolved.items.length, 1);
+      expect(historyResolved.items.first.itemName, 'Cement Bag');
+      expect(historyResolved.quantities, [7.0]);
+      expect(historyResolved.breakdown.subtotal, 700.0);
+      expect(historyResolved.grandTotal, 826.0);
+
+      // Situation 3: Khata after closing -> strictly shows final delivered products
+      final closedDetails = OrderDetails(
+        order: pendingOrder.copyWith(
+          status: OrderStatus.completed,
+          estimateTotal: 826.0,
+          notes: jsonEncode(
+            BillBreakdown.calculate(subtotal: 700.0, applyGst: true, gstRate: 18.0)
+                .toMap(),
+          ),
+        ),
+        items: items,
+      );
+      final khataResolved = closedDetails.resolveBillForShare();
+      expect(khataResolved.items.length, 1);
+      expect(khataResolved.quantities, [7.0]);
+      expect(khataResolved.grandTotal, 826.0);
+
+      // Live in-memory price edit on open order must recalculate even if order.billBreakdown is stale
+      final repricedDetails = OrderDetails(
+        order: pendingOrder, // still holds old subtotal 2000.0
+        items: [
+          items[0].copyWith(unitPrice: 150.0, quantityGiven: 10),
+          items[1].copyWith(quantityGiven: 5),
+        ],
+      );
+      final liveRepriced =
+          repricedDetails.resolveBillForShare(useGivenQuantities: true);
+      expect(liveRepriced.breakdown.subtotal, 2500.0);
+      expect(liveRepriced.grandTotal, 2950.0);
+    });
   });
 }
 

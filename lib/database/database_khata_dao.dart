@@ -341,7 +341,10 @@ extension DatabaseKhataDao on DatabaseHelper {
         o.payment_status,
         o.status,
         o.notes,
-        (SELECT COUNT(*) FROM order_items WHERE order_id = o.id) as item_count
+        COALESCE(
+          NULLIF((SELECT COUNT(*) FROM order_items WHERE order_id = o.id AND quantity_given > 0), 0),
+          (SELECT COUNT(*) FROM order_items WHERE order_id = o.id)
+        ) as item_count
       FROM orders o
       WHERE o.customer_id = ? 
         AND o.deleted_at IS NULL

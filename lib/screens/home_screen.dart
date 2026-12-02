@@ -1983,6 +1983,18 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                   ],
+                  ListTile(
+                    leading: const Icon(Icons.local_shipping_outlined,
+                        color: Color(0xFF0F766E)),
+                    title: const Text('Driver Khata',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w600, fontSize: 14)),
+                    subtitle: const Text(
+                        'Delivery partner trips & payout ledger',
+                        style: TextStyle(fontSize: 11, color: Colors.grey)),
+                    onTap: () =>
+                        _navigateFromDrawer(const DeliveryPartnersScreen()),
+                  ),
                   if (ShopSyncService.instance.canViewBillTotals) ...[
                     ListTile(
                       leading: const Icon(Icons.nightlight_round,

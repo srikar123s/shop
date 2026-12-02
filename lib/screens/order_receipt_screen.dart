@@ -154,15 +154,16 @@ class _OrderReceiptScreenState extends State<OrderReceiptScreen> {
 
     final details = _details!;
     final order = details.order;
-    final breakdown = order.billBreakdown;
     final dateStr =
         DateFormat('dd MMM yyyy, hh:mm a').format(order.createdAt);
     final shopName = s.shopName;
     final titleDoc = isRetail ? 'RETAIL CASH RECEIPT' : 'TAX INVOICE';
 
-    // Calculate subtotal and grand total
-    double calculatedSubtotal = 0;
-    final itemsData = details.items.map((item) {
+    // Calculate subtotal and grand total (closed bills strictly reflect delivered products)
+    final resolved = details.resolveBillForShare();
+    final itemsData = List.generate(resolved.items.length, (i) {
+      final item = resolved.items[i];
+      final displayQty = resolved.quantities[i];
       final seenOpts = <String>{};
       final distinctOpts = <String>[];
       for (final e in item.options) {
@@ -173,14 +174,11 @@ class _OrderReceiptScreenState extends State<OrderReceiptScreen> {
         }
       }
       final opts = distinctOpts.join(', ');
-      final isClosed = order.status == OrderStatus.completed || order.status == OrderStatus.closed;
-      final displayQty = isClosed ? item.quantityGiven : item.quantityOrdered;
       final qtyStr = displayQty % 1 == 0
           ? displayQty.toInt().toString()
           : displayQty.toString();
       final price = item.unitPrice;
       final amount = price * displayQty;
-      calculatedSubtotal += amount;
 
       return {
         'name': item.itemName,
@@ -189,15 +187,11 @@ class _OrderReceiptScreenState extends State<OrderReceiptScreen> {
         'price': price,
         'amount': amount,
       };
-    }).toList();
+    });
 
-    final finalGrandTotal = order.estimateTotal > 0
-        ? order.estimateTotal
-        : (breakdown?.grandTotal ?? calculatedSubtotal);
-
-    final finalSubtotal = (breakdown?.subtotal ?? 0) > 0
-        ? breakdown!.subtotal
-        : calculatedSubtotal;
+    final breakdown = resolved.breakdown;
+    final finalGrandTotal = resolved.grandTotal;
+    final finalSubtotal = resolved.breakdown.subtotal;
 
     final paidAmount = order.paidAmount;
     final balanceDue = (finalGrandTotal - paidAmount) > 0.01
@@ -506,70 +500,68 @@ class _OrderReceiptScreenState extends State<OrderReceiptScreen> {
                             ),
                           ],
                         ),
-                        if (breakdown != null) ...[
-                          if (breakdown.applyDiscount &&
-                              breakdown.discountAmount > 0) ...[
-                            const SizedBox(height: 4),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  'Discount (${breakdown.discountType == 'percent' ? '${breakdown.discountValue % 1 == 0 ? breakdown.discountValue.toInt() : breakdown.discountValue}%' : 'Flat ₹${breakdown.discountValue.toStringAsFixed(0)}'}):',
-                                  style: TextStyle(
-                                      fontSize: 13,
-                                      color: Colors.green.shade800,
-                                      fontWeight: FontWeight.w600),
-                                ),
-                                Text(
-                                  '- ${currency.format(breakdown.discountAmount)}',
-                                  style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 13,
-                                      color: Colors.green.shade800),
-                                ),
-                              ],
-                            ),
-                          ],
-                          if (breakdown.applyGst) ...[
-                            const SizedBox(height: 4),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  'GST (${breakdown.gstRate % 1 == 0 ? breakdown.gstRate.toInt() : breakdown.gstRate}%):',
-                                  style: const TextStyle(
-                                      fontSize: 13, color: Color(0xFF475569)),
-                                ),
-                                Text(
-                                  '+ ${currency.format(breakdown.gstAmount)}',
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 13,
-                                      color: Color(0xFF0F766E)),
-                                ),
-                              ],
-                            ),
-                          ],
-                          for (final charge in breakdown.otherCharges) ...[
-                            const SizedBox(height: 4),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  charge.name,
-                                  style: const TextStyle(
-                                      fontSize: 13, color: Color(0xFF475569)),
-                                ),
-                                Text(
-                                  '+ ${currency.format(charge.amount)}',
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 13,
-                                      color: Color(0xFF0F766E)),
-                                ),
-                              ],
-                            ),
-                          ],
+                        if (breakdown.applyDiscount &&
+                            breakdown.discountAmount > 0) ...[
+                          const SizedBox(height: 4),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Discount (${breakdown.discountType == 'percent' ? '${breakdown.discountValue % 1 == 0 ? breakdown.discountValue.toInt() : breakdown.discountValue}%' : 'Flat ₹${breakdown.discountValue.toStringAsFixed(0)}'}):',
+                                style: TextStyle(
+                                    fontSize: 13,
+                                    color: Colors.green.shade800,
+                                    fontWeight: FontWeight.w600),
+                              ),
+                              Text(
+                                '- ${currency.format(breakdown.discountAmount)}',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13,
+                                    color: Colors.green.shade800),
+                              ),
+                            ],
+                          ),
+                        ],
+                        if (breakdown.applyGst) ...[
+                          const SizedBox(height: 4),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'GST (${breakdown.gstRate % 1 == 0 ? breakdown.gstRate.toInt() : breakdown.gstRate}%):',
+                                style: const TextStyle(
+                                    fontSize: 13, color: Color(0xFF475569)),
+                              ),
+                              Text(
+                                '+ ${currency.format(breakdown.gstAmount)}',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13,
+                                    color: Color(0xFF0F766E)),
+                              ),
+                            ],
+                          ),
+                        ],
+                        for (final charge in breakdown.otherCharges) ...[
+                          const SizedBox(height: 4),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                charge.name,
+                                style: const TextStyle(
+                                    fontSize: 13, color: Color(0xFF475569)),
+                              ),
+                              Text(
+                                '+ ${currency.format(charge.amount)}',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13,
+                                    color: Color(0xFF0F766E)),
+                              ),
+                            ],
+                          ),
                         ],
                       ],
                     ),
@@ -698,8 +690,8 @@ class _OrderReceiptScreenState extends State<OrderReceiptScreen> {
                             ],
                           ),
                         ],
-                        if (breakdown?.note != null &&
-                            breakdown!.note!.isNotEmpty) ...[
+                        if (breakdown.note != null &&
+                            breakdown.note!.isNotEmpty) ...[
                           const SizedBox(height: 8),
                           Container(
                             padding: const EdgeInsets.all(8),

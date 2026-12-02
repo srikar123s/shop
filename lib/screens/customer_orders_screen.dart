@@ -915,14 +915,52 @@ class _CustomerOrdersScreenState extends State<CustomerOrdersScreen> {
                                               visualDensity:
                                                   VisualDensity.compact,
                                               onPressed: () async {
-                                                final details = await widget
+                                                var details = await widget
                                                     .orderRepository
                                                     .getOrderDetails(
                                                         order.orderId);
-                                                if (details != null && context.mounted) {
-                                                  if (!_ensureAllItemsPriced(details, actionName: 'share receipt')) return;
-                                                  await ShareService.shareOrderDetails(details);
+                                                if (details == null ||
+                                                    !context.mounted) {
+                                                  return;
                                                 }
+                                                if (!_ensureAllItemsPriced(
+                                                    details,
+                                                    actionName:
+                                                        'share receipt')) {
+                                                  return;
+                                                }
+                                                final useGiven = await ShareService
+                                                    .resolveUseGivenForOpenOrder(
+                                                  context,
+                                                  details,
+                                                  onMarkAllGiven: () async {
+                                                    final updatedItems = details!
+                                                        .items
+                                                        .map((it) => it.copyWith(
+                                                            quantityGiven: it
+                                                                .quantityOrdered))
+                                                        .toList();
+                                                    await widget.orderRepository
+                                                        .updateOrderFulfillment(
+                                                      orderId: order.orderId,
+                                                      items: updatedItems,
+                                                    );
+                                                    final refreshed = await widget
+                                                        .orderRepository
+                                                        .getOrderDetails(
+                                                            order.orderId);
+                                                    if (refreshed != null) {
+                                                      details = refreshed;
+                                                    }
+                                                    if (mounted) await _load();
+                                                  },
+                                                );
+                                                if (useGiven == null) return;
+                                                await ShareService
+                                                    .shareOrderDetails(
+                                                  details!,
+                                                  useGivenQuantities: useGiven,
+                                                );
                                               },
                                             ),
                                             const Icon(Icons.chevron_right, size: 20, color: Colors.grey),

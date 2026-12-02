@@ -208,6 +208,25 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     await _load();
   }
 
+  Future<void> _markAllItemsGiven() async {
+    if (_details == null) return;
+    setState(() {
+      for (int i = 0; i < _details!.items.length; i++) {
+        final item = _details!.items[i];
+        if (item.quantityGiven != item.quantityOrdered) {
+          _details!.items[i] =
+              item.copyWith(quantityGiven: item.quantityOrdered);
+        }
+      }
+    });
+    _autoSaveFulfillment();
+    if (!mounted) return;
+    TopNotificationService.showTopNotification(
+      context: context,
+      message: 'All ${_details!.items.length} items marked as given.',
+    );
+  }
+
     bool _ensureAllItemsPriced({required String actionName}) {
     if (_details == null) return false;
     final unpricedItems =
@@ -573,10 +592,21 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 onTap: () async {
                   Navigator.pop(ctx);
                   if (!_ensureAllItemsPriced(actionName: 'print receipt')) return;
+                  final useGiven =
+                      await ShareService.resolveUseGivenForOpenOrder(
+                    context,
+                    _details!,
+                    onMarkAllGiven: () async {
+                      await _markAllItemsGiven();
+                      await _flushFulfillmentSave();
+                    },
+                  );
+                  if (useGiven == null || !mounted) return;
                   await InvoicePdfService.instance.printReceipt(
                     _details!,
                     isThermal58mm: true,
                     customerBillNumber: _customerBillNumber,
+                    useGivenQuantities: useGiven,
                   );
                 },
               ),
@@ -596,7 +626,21 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 onTap: () async {
                   Navigator.pop(ctx);
                   if (!_ensureAllItemsPriced(actionName: 'share PDF bill')) return;
-                  await InvoicePdfService.instance.sharePdf(_details!, customerBillNumber: _customerBillNumber);
+                  final useGiven =
+                      await ShareService.resolveUseGivenForOpenOrder(
+                    context,
+                    _details!,
+                    onMarkAllGiven: () async {
+                      await _markAllItemsGiven();
+                      await _flushFulfillmentSave();
+                    },
+                  );
+                  if (useGiven == null || !mounted) return;
+                  await InvoicePdfService.instance.sharePdf(
+                    _details!,
+                    customerBillNumber: _customerBillNumber,
+                    useGivenQuantities: useGiven,
+                  );
                 },
               ),
               ListTile(
@@ -615,10 +659,21 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     'Dispatch slip for driver with items & address only'),
                 onTap: () async {
                   Navigator.pop(ctx);
+                  final useGiven =
+                      await ShareService.resolveUseGivenForOpenOrder(
+                    context,
+                    _details!,
+                    onMarkAllGiven: () async {
+                      await _markAllItemsGiven();
+                      await _flushFulfillmentSave();
+                    },
+                  );
+                  if (useGiven == null || !mounted) return;
                   await InvoicePdfService.instance.sharePdf(
                     _details!,
                     isDeliveryChallan: true,
                     customerBillNumber: _customerBillNumber,
+                    useGivenQuantities: useGiven,
                   );
                 },
               ),
@@ -1450,8 +1505,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           padding: const EdgeInsets.symmetric(vertical: 14),
                         ),
                         onPressed: () async {
+                          await _flushFulfillmentSave();
+                          final liveOrdered = _details!
+                              .resolveBillForShare(useGivenQuantities: false);
                           final updatedBreakdown = BillBreakdown.calculate(
-                            subtotal: subtotal,
+                            subtotal: liveOrdered.breakdown.subtotal,
                             applyDiscount: applyDiscount,
                             discountType: discountType,
                             discountValue: discountValue,
@@ -1573,9 +1631,22 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           IconButton(
             tooltip: 'Share Order Summary',
             icon: const Icon(Icons.share),
-            onPressed: () {
+            onPressed: () async {
               if (!_ensureAllItemsPriced(actionName: 'share bill')) return;
-              ShareService.shareOrderDetails(_details!, customerBillNumber: _customerBillNumber);
+              final useGiven = await ShareService.resolveUseGivenForOpenOrder(
+                context,
+                _details!,
+                onMarkAllGiven: () async {
+                  await _markAllItemsGiven();
+                  await _flushFulfillmentSave();
+                },
+              );
+              if (useGiven == null || !mounted) return;
+              await ShareService.shareOrderDetails(
+                _details!,
+                customerBillNumber: _customerBillNumber,
+                useGivenQuantities: useGiven,
+              );
             },
           ),
           if (order.status != OrderStatus.completed &&
@@ -1680,99 +1751,182 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       color: Colors.teal,
                     ),
                   ),
-                  if (order.billBreakdown != null &&
-                      ShopSyncService.instance.canViewBillTotals) ...[
-                    const SizedBox(height: 10),
-                    const Divider(height: 1),
-                    const SizedBox(height: 8),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(s.t('itemsSubtotal'),
-                            style: TextStyle(
-                                fontSize: 13, color: Colors.grey.shade700)),
-                        Text(
-                            '₹ ${order.billBreakdown!.subtotal.toStringAsFixed(2)}',
-                            style: const TextStyle(
-                                fontWeight: FontWeight.w600, fontSize: 13)),
-                      ],
-                    ),
-                    if (order.billBreakdown!.applyDiscount &&
-                        order.billBreakdown!.discountAmount > 0) ...[
-                      const SizedBox(height: 4),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            'Discount (${order.billBreakdown!.discountType == 'percent' ? '${order.billBreakdown!.discountValue % 1 == 0 ? order.billBreakdown!.discountValue.toInt() : order.billBreakdown!.discountValue}%' : 'Flat ₹${order.billBreakdown!.discountValue.toStringAsFixed(0)}'}):',
-                            style: TextStyle(
-                                fontSize: 13,
-                                color: Colors.green.shade800,
-                                fontWeight: FontWeight.w600),
-                          ),
-                          Text(
-                            '- ₹ ${order.billBreakdown!.discountAmount.toStringAsFixed(2)}',
-                            style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13,
-                                color: Colors.green.shade800),
-                          ),
-                        ],
-                      ),
-                    ],
-                    if (order.billBreakdown!.applyGst) ...[
-                      const SizedBox(height: 4),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                              'GST (${order.billBreakdown!.gstRate % 1 == 0 ? order.billBreakdown!.gstRate.toInt() : order.billBreakdown!.gstRate}%):',
-                              style: TextStyle(
-                                  fontSize: 13, color: Colors.grey.shade700)),
-                          Text(
-                              '+ ₹ ${order.billBreakdown!.gstAmount.toStringAsFixed(2)}',
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 13,
-                                  color: Colors.teal)),
-                        ],
-                      ),
-                    ],
-                    for (final charge in order.billBreakdown!.otherCharges) ...[
-                      const SizedBox(height: 4),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('${charge.name}:',
-                              style: TextStyle(
-                                  fontSize: 13, color: Colors.grey.shade700)),
-                          Text('+ ₹ ${charge.amount.toStringAsFixed(2)}',
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 13,
-                                  color: Colors.teal)),
-                        ],
-                      ),
-                    ],
-                  ],
-                  if (order.estimateTotal > 0) ...[
+                  if (ShopSyncService.instance.canViewBillTotals)
+                    Builder(
+                      builder: (context) {
+                        final isClosed = order.status == OrderStatus.completed ||
+                            order.status == OrderStatus.closed;
+                        final orderedResolved = _details!.resolveBillForShare(
+                          useGivenQuantities: isClosed ? true : false,
+                        );
+                        final liveBd = orderedResolved.breakdown;
+                        final liveTotal = orderedResolved.grandTotal;
+                        final showBreakdown = order.billBreakdown != null ||
+                            liveBd.subtotal > 0;
+                        if (!showBreakdown && liveTotal <= 0) {
+                          return const SizedBox.shrink();
+                        }
+                        return Column(
+                          children: [
+                            if (showBreakdown) ...[
+                              const SizedBox(height: 10),
+                              const Divider(height: 1),
+                              const SizedBox(height: 8),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(s.t('itemsSubtotal'),
+                                      style: TextStyle(
+                                          fontSize: 13,
+                                          color: Colors.grey.shade700)),
+                                  Text(
+                                      '₹ ${liveBd.subtotal.toStringAsFixed(2)}',
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 13)),
+                                ],
+                              ),
+                              if (liveBd.applyDiscount &&
+                                  liveBd.discountAmount > 0) ...[
+                                const SizedBox(height: 4),
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      'Discount (${liveBd.discountType == 'percent' ? '${liveBd.discountValue % 1 == 0 ? liveBd.discountValue.toInt() : liveBd.discountValue}%' : 'Flat ₹${liveBd.discountValue.toStringAsFixed(0)}'}):',
+                                      style: TextStyle(
+                                          fontSize: 13,
+                                          color: Colors.green.shade800,
+                                          fontWeight: FontWeight.w600),
+                                    ),
+                                    Text(
+                                      '- ₹ ${liveBd.discountAmount.toStringAsFixed(2)}',
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13,
+                                          color: Colors.green.shade800),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                              if (liveBd.applyGst) ...[
+                                const SizedBox(height: 4),
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                        'GST (${liveBd.gstRate % 1 == 0 ? liveBd.gstRate.toInt() : liveBd.gstRate}%):',
+                                        style: TextStyle(
+                                            fontSize: 13,
+                                            color: Colors.grey.shade700)),
+                                    Text(
+                                        '+ ₹ ${liveBd.gstAmount.toStringAsFixed(2)}',
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 13,
+                                            color: Colors.teal)),
+                                  ],
+                                ),
+                              ],
+                              for (final charge in liveBd.otherCharges) ...[
+                                const SizedBox(height: 4),
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text('${charge.name}:',
+                                        style: TextStyle(
+                                            fontSize: 13,
+                                            color: Colors.grey.shade700)),
+                                    Text(
+                                        '+ ₹ ${charge.amount.toStringAsFixed(2)}',
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 13,
+                                            color: Colors.teal)),
+                                  ],
+                                ),
+                              ],
+                            ],
+                            if (liveTotal > 0) ...[
+                              const SizedBox(height: 10),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(s.t('grandTotal'),
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w700)),
+                                  Text('₹ ${liveTotal.toStringAsFixed(2)}',
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                          color: Colors.teal,
+                                          fontSize: 16)),
+                                ],
+                              ),
+                              if (!isClosed && _details!.hasAnyGivenQuantity)
+                                Builder(
+                                  builder: (context) {
+                                    final givenResolved =
+                                        _details!.resolveBillForShare(
+                                            useGivenQuantities: true);
+                                    if ((givenResolved.grandTotal - liveTotal)
+                                            .abs() <
+                                        0.01) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    return Padding(
+                                      padding: const EdgeInsets.only(top: 6),
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Text(
+                                            'Given Estimate (After Shortages)',
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w700,
+                                              color:
+                                                  Colors.deepOrange.shade700,
+                                            ),
+                                          ),
+                                          Text(
+                                            '₹ ${givenResolved.grandTotal.toStringAsFixed(2)}',
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w900,
+                                              color:
+                                                  Colors.deepOrange.shade700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                ),
+                            ],
+                          ],
+                        );
+                      },
+                    )
+                  else if (order.estimateTotal > 0) ...[
                     const SizedBox(height: 10),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(s.t('grandTotal'),
                             style: const TextStyle(fontWeight: FontWeight.w700)),
-                        Text(
-                            ShopSyncService.instance.canViewBillTotals
-                                ? '₹ ${order.estimateTotal.toStringAsFixed(2)}'
-                                : '₹ ••••',
-                            style: const TextStyle(
+                        const Text('₹ ••••',
+                            style: TextStyle(
                                 fontWeight: FontWeight.w900,
                                 color: Colors.teal,
                                 fontSize: 16)),
                       ],
                     ),
-
+                  ],
                   if (ShopSyncService.instance.canViewBillTotals &&
                       _customerAdvanceBalance > 0.01 &&
                       order.estimateTotal > 0) ...[
@@ -1842,7 +1996,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                         ],
                       ),
                     ),
-                  ],
                   ],
                   const SizedBox(height: 6),
                   if (ShopSyncService.instance.canChangePrice &&
@@ -2084,6 +2237,63 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   ),
               ],
             ),
+            if (order.status != OrderStatus.completed &&
+                order.status != OrderStatus.closed &&
+                _details!.items.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Builder(
+                builder: (context) {
+                  final allGiven = _details!.items
+                      .every((i) => i.quantityGiven >= i.quantityOrdered);
+                  final givenCount = _details!.items
+                      .where((i) => i.quantityGiven >= i.quantityOrdered)
+                      .length;
+                  return Row(
+                    children: [
+                      FilterChip(
+                        avatar: Icon(
+                          Icons.done_all_rounded,
+                          size: 16,
+                          color: allGiven
+                              ? Colors.white
+                              : const Color(0xFF0F766E),
+                        ),
+                        label: Text(
+                          allGiven
+                              ? 'All Given'
+                              : 'All Given (${_details!.items.length})',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                            color: allGiven
+                                ? Colors.white
+                                : const Color(0xFF0F766E),
+                          ),
+                        ),
+                        selected: allGiven,
+                        selectedColor: const Color(0xFF0F766E),
+                        showCheckmark: false,
+                        backgroundColor: const Color(0xFFF0FDFA),
+                        side: const BorderSide(color: Color(0xFF0F766E)),
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) => _markAllItemsGiven(),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '$givenCount/${_details!.items.length} fully given',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey.shade600,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ],
             const SizedBox(height: 8),
             ...List.generate(_details!.items.length, (index) {
               final item = _details!.items[index];

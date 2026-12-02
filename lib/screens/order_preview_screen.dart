@@ -641,7 +641,10 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
         actionLabel: 'SHARE',
         onAction: () {
           if (savedDetails != null) {
-            ShareService.shareOrderDetails(savedDetails);
+            ShareService.shareOrderDetails(
+              savedDetails,
+              useGivenQuantities: false,
+            );
           } else {
             ShareService.shareDraftEstimate(
               updatedDraft,

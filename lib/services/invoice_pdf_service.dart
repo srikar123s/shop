@@ -21,6 +21,7 @@ class InvoicePdfService {
     bool isDeliveryChallan = false,
     bool isThermal58mm = false,
     int? customerBillNumber,
+    bool? useGivenQuantities,
   }) async {
     final pdf = pw.Document();
     final shopService = ShopCustomizationService.instance;
@@ -36,21 +37,27 @@ class InvoicePdfService {
     final whatsappChannelUrl = shopService.whatsappChannelUrl;
 
     final order = details.order;
-    final items = details.items;
-    final breakdown = order.billBreakdown;
+    final resolved =
+        details.resolveBillForShare(useGivenQuantities: useGivenQuantities);
+    final items = resolved.items;
+    final quantities = resolved.quantities;
+    final breakdown = resolved.breakdown;
+    final grandTotal = resolved.grandTotal;
 
     final isRetailMode = ShopCustomizationService.instance.isPureOfflineMode;
     final dateStr =
         DateFormat('dd-MM-yyyy hh:mm a').format(order.createdAt);
     final docTitle = isDeliveryChallan
         ? 'DELIVERY CHALLAN'
-        : (isRetailMode ? 'RETAIL CASH ESTIMATE / RECEIPT' : 'TAX INVOICE');
+        : (!resolved.isFinalized && resolved.isUsingGivenQuantities
+            ? 'LIVE ESTIMATE (GIVEN)'
+            : (isRetailMode ? 'RETAIL CASH ESTIMATE / RECEIPT' : 'TAX INVOICE'));
 
     final thermalHeightMm = math.max(
       120.0,
       78.0 +
           (items.length * 14.0) +
-          (breakdown != null ? (24.0 + breakdown.otherCharges.length * 8.0) : 0.0),
+          (24.0 + breakdown.otherCharges.length * 8.0),
     );
     final pageFormat = isThermal58mm
         ? PdfPageFormat(
@@ -74,7 +81,11 @@ class InvoicePdfService {
               docTitle: docTitle,
               order: order,
               items: items,
+              quantities: quantities,
               breakdown: breakdown,
+              grandTotal: grandTotal,
+              isFinalized: resolved.isFinalized,
+              isUsingGivenQuantities: resolved.isUsingGivenQuantities,
               dateStr: dateStr,
               isDeliveryChallan: isDeliveryChallan,
               digitalStamp: digitalStamp,
@@ -211,15 +222,24 @@ class InvoicePdfService {
                 ],
                 data: List.generate(items.length, (i) {
                   final item = items[i];
-                  final isFinalized = order.status == OrderStatus.completed || order.status == OrderStatus.closed;
-                  final effectiveQty = isFinalized ? item.quantityGiven : item.quantityOrdered;
+                  final effectiveQty = quantities[i];
                   String details = item.description?.isNotEmpty == true
                       ? '\n${item.description}'
                       : '';
-                  if (!isFinalized && item.quantityGiven > 0 && item.quantityGiven != item.quantityOrdered) {
-                    final gStr = item.quantityGiven % 1 == 0 ? item.quantityGiven.toInt() : item.quantityGiven;
-                    final oStr = item.quantityOrdered % 1 == 0 ? item.quantityOrdered.toInt() : item.quantityOrdered;
-                    details += '\n(Given: $gStr of $oStr ${item.unit})';
+                  if (!resolved.isFinalized &&
+                      resolved.isUsingGivenQuantities &&
+                      effectiveQty < item.quantityOrdered) {
+                    final gStr = effectiveQty % 1 == 0
+                        ? effectiveQty.toInt()
+                        : effectiveQty;
+                    final oStr = item.quantityOrdered % 1 == 0
+                        ? item.quantityOrdered.toInt()
+                        : item.quantityOrdered;
+                    final sQty = (item.quantityOrdered - effectiveQty)
+                        .clamp(0.0, item.quantityOrdered);
+                    final sStr = sQty % 1 == 0 ? sQty.toInt() : sQty;
+                    details +=
+                        '\n(Given: $gStr of $oStr ${item.unit}, Short: $sStr)';
                   }
                   return [
                     '${i + 1}',
@@ -243,7 +263,7 @@ class InvoicePdfService {
                   mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                   children: [
                     // UPI QR code
-                    if (upiId.isNotEmpty && order.estimateTotal > 0)
+                    if (upiId.isNotEmpty && grandTotal > 0)
                       pw.Container(
                         padding: const pw.EdgeInsets.all(6),
                         decoration: pw.BoxDecoration(
@@ -255,7 +275,7 @@ class InvoicePdfService {
                             pw.BarcodeWidget(
                               barcode: pw.Barcode.qrCode(),
                               data:
-                                  'upi://pay?pa=$upiId&pn=${Uri.encodeComponent(shopName)}&am=${order.estimateTotal.toStringAsFixed(2)}&cu=INR&tn=${order.formattedOrderId}',
+                                  'upi://pay?pa=$upiId&pn=${Uri.encodeComponent(shopName)}&am=${grandTotal.toStringAsFixed(2)}&cu=INR&tn=${order.formattedOrderId}',
                               width: 75,
                               height: 75,
                             ),
@@ -273,24 +293,22 @@ class InvoicePdfService {
                       width: 200,
                       child: pw.Column(
                         children: [
-                          if (breakdown != null) ...[
-                            _buildPdfRow('Items Subtotal:',
-                                'Rs. ${breakdown.subtotal.toStringAsFixed(2)}'),
-                            if (breakdown.discountAmount > 0)
-                              _buildPdfRow('Discount:',
-                                  '- Rs. ${breakdown.discountAmount.toStringAsFixed(2)}'),
-                            if (breakdown.applyGst)
-                              _buildPdfRow(
-                                  'GST (${breakdown.gstRate}%):',
-                                  '+ Rs. ${breakdown.gstAmount.toStringAsFixed(2)}'),
-                            if (breakdown.otherChargesTotal > 0)
-                              _buildPdfRow('Other Charges:',
-                                  '+ Rs. ${breakdown.otherChargesTotal.toStringAsFixed(2)}'),
-                            pw.Divider(color: PdfColors.grey400),
-                          ],
+                          _buildPdfRow('Items Subtotal:',
+                              'Rs. ${breakdown.subtotal.toStringAsFixed(2)}'),
+                          if (breakdown.discountAmount > 0)
+                            _buildPdfRow('Discount:',
+                                '- Rs. ${breakdown.discountAmount.toStringAsFixed(2)}'),
+                          if (breakdown.applyGst)
+                            _buildPdfRow(
+                                'GST (${breakdown.gstRate}%):',
+                                '+ Rs. ${breakdown.gstAmount.toStringAsFixed(2)}'),
+                          if (breakdown.otherChargesTotal > 0)
+                            _buildPdfRow('Other Charges:',
+                                '+ Rs. ${breakdown.otherChargesTotal.toStringAsFixed(2)}'),
+                          pw.Divider(color: PdfColors.grey400),
                           _buildPdfRow(
                             'TOTAL AMOUNT:',
-                            'Rs. ${order.estimateTotal.toStringAsFixed(2)}',
+                            'Rs. ${grandTotal.toStringAsFixed(2)}',
                             isBold: true,
                           ),
                         ],
@@ -383,7 +401,11 @@ class InvoicePdfService {
     required String docTitle,
     required OrderEntity order,
     required List<OrderItemEntity> items,
-    required BillBreakdown? breakdown,
+    required List<double> quantities,
+    required BillBreakdown breakdown,
+    required double grandTotal,
+    required bool isFinalized,
+    required bool isUsingGivenQuantities,
     required String dateStr,
     required bool isDeliveryChallan,
     required String digitalStamp,
@@ -495,14 +517,19 @@ class InvoicePdfService {
         pw.Divider(thickness: 0.5),
 
         // Item List
-        ...items.map((item) {
-          final isFinalized = order.status == OrderStatus.completed || order.status == OrderStatus.closed;
-          final effectiveQty = isFinalized ? item.quantityGiven : item.quantityOrdered;
+        ...List.generate(items.length, (i) {
+          final item = items[i];
+          final effectiveQty = quantities[i];
           final opts = item.options.map((o) => '${o.optionName}: ${o.optionValue}').join(', ');
           final qtyStr = effectiveQty % 1 == 0
               ? effectiveQty.toInt().toString()
               : effectiveQty.toString();
           final lineTotal = item.unitPrice * effectiveQty;
+          final shortNote = (!isFinalized &&
+                  isUsingGivenQuantities &&
+                  effectiveQty < item.quantityOrdered)
+              ? 'Given $qtyStr of ${item.quantityOrdered % 1 == 0 ? item.quantityOrdered.toInt() : item.quantityOrdered} ${item.unit}'
+              : '';
 
           return pw.Padding(
             padding: const pw.EdgeInsets.symmetric(vertical: 2),
@@ -525,6 +552,12 @@ class InvoicePdfService {
                           if (opts.isNotEmpty)
                             pw.Text(
                               opts,
+                              style: const pw.TextStyle(
+                                  fontSize: 6.5, color: PdfColors.grey700),
+                            ),
+                          if (shortNote.isNotEmpty)
+                            pw.Text(
+                              shortNote,
                               style: const pw.TextStyle(
                                   fontSize: 6.5, color: PdfColors.grey700),
                             ),
@@ -569,23 +602,21 @@ class InvoicePdfService {
 
         // Financial Breakdown (Matching WhatsApp Bill)
         if (!isDeliveryChallan) ...[
-          if (breakdown != null) ...[
-            _buildThermalRow('Subtotal:', 'Rs. ${breakdown.subtotal.toStringAsFixed(2)}'),
-            if (breakdown.discountAmount > 0)
-              _buildThermalRow('Discount:', '- Rs. ${breakdown.discountAmount.toStringAsFixed(2)}'),
-            if (breakdown.applyGst)
-              _buildThermalRow('GST (${breakdown.gstRate}%):', '+ Rs. ${breakdown.gstAmount.toStringAsFixed(2)}'),
-            for (final charge in breakdown.otherCharges)
-              _buildThermalRow('${charge.name}:', '+ Rs. ${charge.amount.toStringAsFixed(2)}'),
-            pw.Divider(thickness: 0.5),
-          ],
+          _buildThermalRow('Subtotal:', 'Rs. ${breakdown.subtotal.toStringAsFixed(2)}'),
+          if (breakdown.discountAmount > 0)
+            _buildThermalRow('Discount:', '- Rs. ${breakdown.discountAmount.toStringAsFixed(2)}'),
+          if (breakdown.applyGst)
+            _buildThermalRow('GST (${breakdown.gstRate}%):', '+ Rs. ${breakdown.gstAmount.toStringAsFixed(2)}'),
+          for (final charge in breakdown.otherCharges)
+            _buildThermalRow('${charge.name}:', '+ Rs. ${charge.amount.toStringAsFixed(2)}'),
+          pw.Divider(thickness: 0.5),
           // Grand Total
           pw.Row(
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             children: [
               pw.Text('GRAND TOTAL:',
                   style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
-              pw.Text('Rs. ${order.estimateTotal.toStringAsFixed(2)}',
+              pw.Text('Rs. ${grandTotal.toStringAsFixed(2)}',
                   style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
             ],
           ),
@@ -593,16 +624,16 @@ class InvoicePdfService {
           if (order.paidAmount > 0 || order.dueAmount > 0) ...[
             pw.Divider(thickness: 0.5),
             _buildThermalRow('Paid Amount:', 'Rs. ${order.paidAmount.toStringAsFixed(2)}'),
-            if (order.dueAmount > 0.01)
-              _buildThermalRow('Balance Due (Khata):', 'Rs. ${order.dueAmount.toStringAsFixed(2)}', isBold: true),
-            if (order.paidAmount > order.estimateTotal && order.estimateTotal > 0)
-              _buildThermalRow('Advance Credit:', 'Rs. ${(order.paidAmount - order.estimateTotal).toStringAsFixed(2)}'),
+            if ((grandTotal - order.paidAmount) > 0.01)
+              _buildThermalRow('Balance Due (Khata):', 'Rs. ${(grandTotal - order.paidAmount).toStringAsFixed(2)}', isBold: true),
+            if (order.paidAmount > grandTotal && grandTotal > 0)
+              _buildThermalRow('Advance Credit:', 'Rs. ${(order.paidAmount - grandTotal).toStringAsFixed(2)}'),
           ],
           pw.Divider(thickness: 0.8),
         ],
 
         // UPI QR Code
-        if (upiId.isNotEmpty && order.estimateTotal > 0 && !isDeliveryChallan) ...[
+        if (upiId.isNotEmpty && grandTotal > 0 && !isDeliveryChallan) ...[
           pw.Center(
             child: pw.Column(
               children: [
@@ -610,7 +641,7 @@ class InvoicePdfService {
                 pw.BarcodeWidget(
                   barcode: pw.Barcode.qrCode(),
                   data:
-                      'upi://pay?pa=$upiId&pn=${Uri.encodeComponent(shopName)}&am=${order.estimateTotal.toStringAsFixed(2)}&cu=INR&tn=${Uri.encodeComponent(order.formattedOrderId)}',
+                      'upi://pay?pa=$upiId&pn=${Uri.encodeComponent(shopName)}&am=${grandTotal.toStringAsFixed(2)}&cu=INR&tn=${Uri.encodeComponent(order.formattedOrderId)}',
                   width: 65,
                   height: 65,
                 ),
@@ -1423,11 +1454,14 @@ class InvoicePdfService {
     bool isDeliveryChallan = false,
     bool isThermal58mm = false,
     int? customerBillNumber,
+    bool? useGivenQuantities,
   }) async {
     unawaited(cleanupStaleTempPdfs());
+    final resolved =
+        details.resolveBillForShare(useGivenQuantities: useGivenQuantities);
     final thermalHeightMm = math.max(
       120.0,
-      78.0 + (details.items.length * 14.0) + 32.0,
+      78.0 + (resolved.items.length * 14.0) + 32.0,
     );
     final pageFormat = isThermal58mm
         ? PdfPageFormat(
@@ -1441,6 +1475,7 @@ class InvoicePdfService {
       isDeliveryChallan: isDeliveryChallan,
       isThermal58mm: isThermal58mm,
       customerBillNumber: customerBillNumber,
+      useGivenQuantities: useGivenQuantities,
     );
 
     await Printing.layoutPdf(
@@ -1456,11 +1491,13 @@ class InvoicePdfService {
     OrderDetails details, {
     bool isDeliveryChallan = false,
     int? customerBillNumber,
+    bool? useGivenQuantities,
   }) async {
     final bytes = await generatePdfBytes(
       details,
       isDeliveryChallan: isDeliveryChallan,
       customerBillNumber: customerBillNumber,
+      useGivenQuantities: useGivenQuantities,
     );
     final tempDir = await getTemporaryDirectory();
     final filename =

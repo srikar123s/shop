@@ -677,11 +677,121 @@ class OrderSummary {
       displayOrderNumber > 0 ? '#ORD-${displayOrderNumber.toString().padLeft(4, '0')}' : '#ORD-${orderId.toString().padLeft(4, '0')}';
 }
 
+class ResolvedOrderBill {
+  const ResolvedOrderBill({
+    required this.items,
+    required this.quantities,
+    required this.breakdown,
+    required this.grandTotal,
+    required this.isUsingGivenQuantities,
+    required this.isFinalized,
+  });
+
+  final List<OrderItemEntity> items;
+  final List<double> quantities;
+  final BillBreakdown breakdown;
+  final double grandTotal;
+  final bool isUsingGivenQuantities;
+  final bool isFinalized;
+}
+
 class OrderDetails {
   const OrderDetails({required this.order, required this.items});
 
   final OrderEntity order;
   final List<OrderItemEntity> items;
+
+  bool get hasAnyGivenQuantity => items.any((i) => i.quantityGiven > 0);
+
+  ResolvedOrderBill resolveBillForShare({bool? useGivenQuantities}) {
+    final isFinalized = order.status == OrderStatus.completed ||
+        order.status == OrderStatus.closed;
+    final effectiveUseGiven = useGivenQuantities ?? isFinalized;
+
+    final selectedItems = <OrderItemEntity>[];
+    final selectedQuantities = <double>[];
+
+    if (effectiveUseGiven) {
+      for (final item in items) {
+        if (item.quantityGiven > 0) {
+          selectedItems.add(item);
+          selectedQuantities.add(item.quantityGiven);
+        }
+      }
+      if (selectedItems.isEmpty) {
+        for (final item in items) {
+          selectedItems.add(item);
+          selectedQuantities.add(item.quantityGiven);
+        }
+      }
+    } else {
+      for (final item in items) {
+        selectedItems.add(item);
+        selectedQuantities.add(item.quantityOrdered);
+      }
+    }
+
+    double subtotal = 0.0;
+    for (int i = 0; i < selectedItems.length; i++) {
+      subtotal += selectedItems[i].unitPrice * selectedQuantities[i];
+    }
+
+    final orig = order.billBreakdown;
+    final bool matchesOrigSubtotal =
+        orig != null && (subtotal - orig.subtotal).abs() < 0.01;
+    final bool hasStoredEstimateMatch =
+        orig == null && !effectiveUseGiven && order.estimateTotal > 0;
+
+    BillBreakdown resolvedBreakdown;
+    if (orig != null && matchesOrigSubtotal) {
+      resolvedBreakdown = orig.subtotal <= 0 && subtotal > 0
+          ? BillBreakdown.calculate(
+              subtotal: subtotal,
+              applyGst: orig.applyGst,
+              gstRate: orig.gstRate,
+              otherCharges: orig.otherCharges,
+              applyDiscount: orig.applyDiscount,
+              discountType: orig.discountType,
+              discountValue: orig.discountValue,
+              grandTotalOverride:
+                  order.estimateTotal > 0 ? order.estimateTotal : null,
+              customerPhone: orig.customerPhone,
+              takenBy: orig.takenBy,
+              note: orig.note,
+            )
+          : orig;
+    } else {
+      resolvedBreakdown = BillBreakdown.calculate(
+        subtotal: subtotal,
+        applyGst: orig?.applyGst ?? false,
+        gstRate: orig?.gstRate ?? 18.0,
+        otherCharges: orig?.otherCharges ?? const <OtherCharge>[],
+        applyDiscount: orig?.applyDiscount ?? false,
+        discountType: orig?.discountType ?? 'flat',
+        discountValue: orig?.discountValue ?? 0.0,
+        customerPhone: orig?.customerPhone,
+        takenBy: orig?.takenBy,
+        note: orig?.note,
+      );
+    }
+
+    final double grandTotal = matchesOrigSubtotal
+        ? (resolvedBreakdown.grandTotal > 0
+            ? resolvedBreakdown.grandTotal
+            : (order.estimateTotal > 0 ? order.estimateTotal : subtotal))
+        : (hasStoredEstimateMatch
+            ? order.estimateTotal
+            : resolvedBreakdown.grandTotal);
+
+    return ResolvedOrderBill(
+      items: selectedItems,
+      quantities: selectedQuantities,
+      breakdown: resolvedBreakdown,
+      grandTotal: grandTotal,
+      isUsingGivenQuantities: effectiveUseGiven,
+      isFinalized: isFinalized,
+    );
+  }
 }
 
 class ProcurementItem {
