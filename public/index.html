@@ -264,25 +264,40 @@
 
     let allProducts = [];
     let selectedCategory = 'All';
+    let onlyRecent = false;
+    let searchBound = false;
+    let chipsBound = false;
+
+    function normalizeUrl(raw) {
+      const s = String(raw || '').trim();
+      if (!s) return '';
+      if (/^https?:\/\//i.test(s)) return s;
+      return 'https://' + s;
+    }
+
+    function isRecentlyUpdated(p, nowMs = Date.now()) {
+      const updatedMs = Date.parse(p.priceUpdatedAt || '');
+      return Number.isFinite(updatedMs) && (nowMs - updatedMs) <= 72 * 3600 * 1000;
+    }
 
     function renderProducts() {
       const q = (document.getElementById('searchInput').value || '').trim().toLowerCase();
+      const nowMs = Date.now();
       const filtered = allProducts.filter((p) => {
         const catOk = selectedCategory === 'All' || p.category === selectedCategory;
+        const recentOk = !onlyRecent || isRecentlyUpdated(p, nowMs);
         const qOk = !q ||
           (p.name || '').toLowerCase().includes(q) ||
           (p.category || '').toLowerCase().includes(q);
-        return catOk && qOk;
+        return catOk && recentOk && qOk;
       });
       const container = document.getElementById('productsList');
       if (filtered.length === 0) {
         container.innerHTML = '<div class="state-box">No matching products found.</div>';
         return;
       }
-      const nowMs = Date.now();
       container.innerHTML = filtered.map((p) => {
-        const updatedMs = Date.parse(p.priceUpdatedAt || '');
-        const isRecent = Number.isFinite(updatedMs) && (nowMs - updatedMs) <= 72 * 3600 * 1000;
+        const isRecent = isRecentlyUpdated(p, nowMs);
         const variantsHtml = (p.variants || []).map((v) => `
           <div class="variant-row">
             <span>${escapeHtml(v.label)}</span>
@@ -304,6 +319,21 @@
       }).join('');
     }
 
+    async function fetchRateCardDoc(shopCode) {
+      const candidates = [shopCode];
+      const upper = shopCode.toUpperCase();
+      if (upper !== shopCode) candidates.push(upper);
+
+      let lastStatus = 404;
+      for (const candidate of candidates) {
+        const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/public_rate_cards/${encodeURIComponent(candidate)}?_=${Date.now()}`;
+        const resp = await fetch(url, { cache: 'no-store' });
+        if (resp.ok) return await resp.json();
+        lastStatus = resp.status;
+      }
+      throw new Error(lastStatus === 404 ? 'Rate card not published yet.' : `HTTP ${lastStatus}`);
+    }
+
     async function init() {
       const shopCode = getShopCode();
       const productsEl = document.getElementById('productsList');
@@ -313,13 +343,8 @@
         return;
       }
 
-      const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/public_rate_cards/${encodeURIComponent(shopCode)}`;
       try {
-        const resp = await fetch(url);
-        if (!resp.ok) {
-          throw new Error(resp.status === 404 ? 'Rate card not published yet.' : `HTTP ${resp.status}`);
-        }
-        const doc = await resp.json();
+        const doc = await fetchRateCardDoc(shopCode);
         const data = {};
         const fields = doc.fields || {};
         for (const k of Object.keys(fields)) data[k] = decodeFirestoreValue(fields[k]);
@@ -338,54 +363,90 @@
         document.getElementById('shopMeta').textContent = metaParts.join(' • ') || `Shop Code: ${shopCode}`;
 
         const actions = [];
-        if (data.whatsappChannelUrl) {
-          actions.push(`<a class="btn btn-wa" href="${escapeHtml(data.whatsappChannelUrl)}" target="_blank" rel="noopener">Join WhatsApp Rate Channel</a>`);
+        const waHref = normalizeUrl(data.whatsappChannelUrl);
+        if (waHref) {
+          actions.push(`<a class="btn btn-wa" href="${escapeHtml(waHref)}" target="_blank" rel="noopener">Join WhatsApp Rate Channel</a>`);
         }
         if (data.shopPhone) {
           actions.push(`<a class="btn btn-call" href="tel:${escapeHtml(data.shopPhone)}">Call ${escapeHtml(data.shopPhone)}</a>`);
         }
+        actions.push(`<button class="btn btn-call" id="refreshBtn" type="button">↻ Refresh</button>`);
         document.getElementById('headerActions').innerHTML = actions.join('');
+        document.getElementById('refreshBtn').addEventListener('click', init);
 
         const changes = Array.isArray(data.recentChanges) ? data.recentChanges : [];
         if (changes.length > 0) {
           document.getElementById('changesWrap').innerHTML = `
             <section class="changes-card">
               <h3 class="changes-title">Recent Rate Changes (Last 7 Days)</h3>
-              ${changes.slice(0, 12).map((c) => {
+              ${changes.slice(0, 15).map((c) => {
                 const up = Number(c.newPrice) > Number(c.oldPrice);
                 const variant = c.variantLabel && c.variantLabel !== 'Standard' ? ` (${c.variantLabel})` : '';
+                const unitLabel = c.unit ? ` / ${c.unit}` : '';
                 return `
                   <div class="change-row">
                     <div><strong>${escapeHtml(c.productName)}${escapeHtml(variant)}</strong></div>
                     <div class="${up ? 'badge-up' : 'badge-down'}">
-                      ${escapeHtml(formatInr(c.oldPrice))} → ${escapeHtml(formatInr(c.newPrice))} ${up ? '↑' : '↓'}
+                      ${escapeHtml(formatInr(c.oldPrice))} → ${escapeHtml(formatInr(c.newPrice))}${escapeHtml(unitLabel)} ${up ? '↑' : '↓'}
                     </div>
                   </div>
                 `;
               }).join('')}
             </section>
           `;
+        } else {
+          document.getElementById('changesWrap').innerHTML = '';
         }
 
         allProducts = Array.isArray(data.products) ? data.products : [];
+        const nowMs = Date.now();
+        const recentCount = allProducts.filter((p) => isRecentlyUpdated(p, nowMs)).length;
         const cats = ['All', ...new Set(allProducts.map((p) => p.category).filter(Boolean))];
         const searchInput = document.getElementById('searchInput');
         searchInput.style.display = 'block';
-        searchInput.addEventListener('input', renderProducts);
+        if (!searchBound) {
+          searchInput.addEventListener('input', renderProducts);
+          searchBound = true;
+        }
 
         const chipsEl = document.getElementById('categoryChips');
-        chipsEl.innerHTML = cats.map((c) =>
-          `<button class="chip ${c === selectedCategory ? 'active' : ''}" data-cat="${escapeHtml(c)}">${escapeHtml(c)}</button>`
-        ).join('');
-        chipsEl.addEventListener('click', (e) => {
-          const btn = e.target.closest('button[data-cat]');
-          if (!btn) return;
-          selectedCategory = btn.getAttribute('data-cat');
-          for (const el of chipsEl.querySelectorAll('.chip')) {
-            el.classList.toggle('active', el.getAttribute('data-cat') === selectedCategory);
-          }
-          renderProducts();
-        });
+        const chipHtml = [
+          recentCount > 0 ? `<button class="chip ${onlyRecent ? 'active' : ''}" data-recent="1">Updated Recently (${recentCount})</button>` : '',
+          ...cats.map((c) =>
+            `<button class="chip ${c === selectedCategory && !onlyRecent ? 'active' : ''}" data-cat="${escapeHtml(c)}">${escapeHtml(c)}</button>`
+          ),
+        ].join('');
+        chipsEl.innerHTML = chipHtml;
+        if (!chipsBound) {
+          chipsEl.addEventListener('click', (e) => {
+            const recentBtn = e.target.closest('button[data-recent]');
+            if (recentBtn) {
+              onlyRecent = !onlyRecent;
+              for (const el of chipsEl.querySelectorAll('.chip')) {
+                if (el.hasAttribute('data-recent')) {
+                  el.classList.toggle('active', onlyRecent);
+                } else {
+                  el.classList.toggle('active', el.getAttribute('data-cat') === selectedCategory && !onlyRecent);
+                }
+              }
+              renderProducts();
+              return;
+            }
+            const btn = e.target.closest('button[data-cat]');
+            if (!btn) return;
+            onlyRecent = false;
+            selectedCategory = btn.getAttribute('data-cat');
+            for (const el of chipsEl.querySelectorAll('.chip')) {
+              if (el.hasAttribute('data-recent')) {
+                el.classList.remove('active');
+              } else {
+                el.classList.toggle('active', el.getAttribute('data-cat') === selectedCategory);
+              }
+            }
+            renderProducts();
+          });
+          chipsBound = true;
+        }
 
         renderProducts();
       } catch (err) {

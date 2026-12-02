@@ -8,6 +8,7 @@ import 'package:shop/repositories/product_repository.dart';
 import 'package:shop/services/excel_product_service.dart';
 import 'package:shop/services/shop_sync_service.dart';
 import 'package:shop/services/top_notification_service.dart';
+import 'package:shop/widgets/edit_product_rate_dialog.dart';
 
 class SimpleProductAdminScreen extends StatefulWidget {
   const SimpleProductAdminScreen({
@@ -1668,77 +1669,18 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
   }
 
   Future<void> _showQuickPriceDialog(Product product) async {
-    final curPrice = product.configuration.basePrice;
-    final unit = product.configuration.defaultUnit ?? 'Piece';
-    final ctrl = TextEditingController(
-      text: curPrice > 0
-          ? (curPrice % 1 == 0 ? curPrice.toInt().toString() : curPrice.toString())
-          : '',
-    );
-    final double? newPrice;
-    try {
-      newPrice = await showDialog<double>(
+    final saved = await showEditProductRateDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Set Rate for "${product.name}"'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Enter current price per $unit:'),
-            const SizedBox(height: 10),
-            TextField(
-              controller: ctrl,
-              autofocus: true,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(
-                prefixText: '₹ ',
-                hintText: 'e.g. 150',
-                labelText: 'Price / $unit',
-                border: const OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF0F766E)),
-            onPressed: () {
-              final parsed = double.tryParse(ctrl.text.trim());
-              Navigator.pop(ctx, parsed);
-            },
-            child: const Text('Save Rate'),
-          ),
-        ],
-      ),
+      product: product,
+      productRepository: widget.productRepository,
     );
-    } finally {
-      ctrl.dispose();
-    }
-
-    if (newPrice != null && newPrice >= 0 && product.id != null) {
-      final updatedConfig = product.configuration.copyWith(
-        basePrice: newPrice,
-      );
-      await widget.productRepository.upsertProduct(
-        product.copyWith(
-          configuration: updatedConfig,
-          priceUpdatedAt: DateTime.now(),
-          needsReview: false,
-        ),
-      );
+    if (saved == true && mounted) {
       await _load();
-      if (mounted) {
-        TopNotificationService.showTopNotification(
-          context: context,
-          message: 'Rate updated to ₹$newPrice for "${product.name}".',
-        );
-      }
+      if (!mounted) return;
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Rate updated for "${product.name}".',
+      );
     }
   }
 

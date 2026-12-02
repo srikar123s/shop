@@ -11,6 +11,7 @@ import 'package:shop/services/shop_customization_service.dart';
 import 'package:shop/services/shop_sync_service.dart';
 import 'package:shop/services/top_notification_service.dart';
 import 'package:shop/services/voice_search_service.dart';
+import 'package:shop/widgets/edit_product_rate_dialog.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class PriceListScreen extends StatefulWidget {
@@ -81,6 +82,9 @@ class _PriceListScreenState extends State<PriceListScreen> {
     });
   }
 
+  String _formatRate(double v) =>
+      v % 1 == 0 ? v.toInt().toString() : v.toStringAsFixed(2);
+
   List<Map<String, dynamic>> _extractVariantPrices(Product p) {
     final variants = <Map<String, dynamic>>[];
     final seenLabelsLower = <String>{};
@@ -96,13 +100,38 @@ class _PriceListScreenState extends State<PriceListScreen> {
             variants.add({'label': label, 'price': price});
           }
         });
-      } else if (config.basePrice > 0) {
+      }
+      if (variants.isEmpty && config.basePrice > 0) {
         variants.add({'label': 'Standard', 'price': config.basePrice});
       }
     } catch (_) {
       // Safe fallback if configuration has no variants
     }
     return variants;
+  }
+
+  Future<void> _editProductRate(Product product) async {
+    if (!ShopSyncService.instance.canManageProducts) {
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Product rate editing is locked by shop owner for this device.',
+        isError: true,
+      );
+      return;
+    }
+    final saved = await showEditProductRateDialog(
+      context: context,
+      product: product,
+      productRepository: widget.productRepository,
+    );
+    if (saved == true && mounted) {
+      await _loadProducts();
+      if (!mounted) return;
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Rate updated for "${product.name}".',
+      );
+    }
   }
 
   void _shareItemPrice(Product p, List<Map<String, dynamic>> variants) {
@@ -134,15 +163,18 @@ class _PriceListScreenState extends State<PriceListScreen> {
   Future<void> _publishLiveRateCard() async {
     if (_publishingRateCard) return;
     setState(() => _publishingRateCard = true);
-    final ok = await ShopSyncService.instance.publishPublicRateCard();
+    final sync = ShopSyncService.instance;
+    final ok = await sync.publishPublicRateCard();
     if (!mounted) return;
     setState(() => _publishingRateCard = false);
     TopNotificationService.showTopNotification(
       context: context,
       message: ok
-          ? 'Live Rate Card published! Customers opening your link see latest prices.'
-          : 'Could not publish Live Rate Card. Check Cloud Sync connection.',
+          ? 'Live Rate Card published (${sync.lastRateCardPublishedCount} products, ${sync.lastRateCardChangesCount} recent changes).'
+          : (sync.lastRateCardPublishError ??
+              'Could not publish Live Rate Card. Check Cloud Sync connection.'),
       isError: !ok,
+      duration: Duration(seconds: ok ? 3 : 5),
     );
   }
 
@@ -211,6 +243,14 @@ class _PriceListScreenState extends State<PriceListScreen> {
                 context: context,
                 message: 'Live Rate Card link copied!',
               );
+            },
+          ),
+          TextButton.icon(
+            icon: const Icon(Icons.open_in_new, size: 16),
+            label: const Text('Open Page'),
+            onPressed: () async {
+              final uri = Uri.parse(rateUrl);
+              await launchUrl(uri, mode: LaunchMode.externalApplication);
             },
           ),
           TextButton.icon(
@@ -320,7 +360,7 @@ class _PriceListScreenState extends State<PriceListScreen> {
                           title: Text('${c.productName}$variant',
                               style: const TextStyle(fontWeight: FontWeight.w600)),
                           subtitle: Text(
-                            '₹${c.oldPrice.toStringAsFixed(0)} → ₹${c.newPrice.toStringAsFixed(0)} / ${c.unit}',
+                            '₹${_formatRate(c.oldPrice)} → ₹${_formatRate(c.newPrice)} / ${c.unit}',
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
                               color: c.isIncrease
@@ -388,7 +428,7 @@ class _PriceListScreenState extends State<PriceListScreen> {
     final rateLines = variants.isNotEmpty
         ? variants
             .map((v) =>
-                '• ${v['label']}: ₹${(v['price'] as double).toStringAsFixed(0)}/$unit')
+                '• ${v['label']}: ₹${_formatRate(v['price'] as double)}/$unit')
             .join('\n')
         : 'Rate updated at ${custom.shopName}';
     final liveUrl = custom.isPureOfflineMode
@@ -820,6 +860,16 @@ class _PriceListScreenState extends State<PriceListScreen> {
                                           ],
                                         ),
                                       ),
+                                      if (ShopSyncService
+                                          .instance.canManageProducts)
+                                        IconButton(
+                                          tooltip: 'Edit Rate',
+                                          icon: const Icon(Icons.edit_outlined,
+                                              size: 20,
+                                              color: Color(0xFF0F766E)),
+                                          onPressed: () =>
+                                              _editProductRate(product),
+                                        ),
                                       IconButton(
                                         tooltip: 'Past Buyers (90d)',
                                         icon: const Icon(
@@ -845,34 +895,44 @@ class _PriceListScreenState extends State<PriceListScreen> {
                                       runSpacing: 6,
                                       children: variants.map((v) {
                                         final pVal = v['price'] as double;
-                                        return Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 10, vertical: 5),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFFF1F5F9),
-                                            borderRadius:
-                                                BorderRadius.circular(8),
-                                            border: Border.all(
-                                                color: const Color(0xFFE2E8F0)),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Text(
-                                                '${v['label']}: ',
-                                                style: const TextStyle(
-                                                    fontSize: 12,
-                                                    fontWeight: FontWeight.w600),
-                                              ),
-                                              Text(
-                                                currency.format(pVal),
-                                                style: const TextStyle(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.w900,
-                                                  color: Color(0xFF0F766E),
+                                        return InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          onTap: ShopSyncService
+                                                  .instance.canManageProducts
+                                              ? () => _editProductRate(product)
+                                              : null,
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 10, vertical: 5),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFF1F5F9),
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              border: Border.all(
+                                                  color:
+                                                      const Color(0xFFE2E8F0)),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  '${v['label']}: ',
+                                                  style: const TextStyle(
+                                                      fontSize: 12,
+                                                      fontWeight:
+                                                          FontWeight.w600),
                                                 ),
-                                              ),
-                                            ],
+                                                Text(
+                                                  currency.format(pVal),
+                                                  style: const TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w900,
+                                                    color: Color(0xFF0F766E),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
                                           ),
                                         );
                                       }).toList(),

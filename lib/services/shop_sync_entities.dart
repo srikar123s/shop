@@ -430,11 +430,25 @@ extension ShopSyncEntitiesExtension on ShopSyncService {
   /// Publishes a lightweight public rate card snapshot (active products + recent 7-day price changes)
   /// to `public_rate_cards/{shopCode}` so customers can view live rates via link/QR without login.
   Future<bool> publishPublicRateCard() async {
-    if (_currentShop == null || !canManageProducts || !_isFirebaseAvailable) {
+    final custom = ShopCustomizationService.instance;
+    if (_currentShop == null || custom.isPureOfflineMode) {
+      _lastRateCardPublishError = 'Connect Cloud Sync first.';
+      return false;
+    }
+    if (!canManageProducts) {
+      _lastRateCardPublishError =
+          'Only Shop Owner or devices with Manage Products permission can publish.';
+      return false;
+    }
+    if (!_isFirebaseAvailable) {
+      _lastRateCardPublishError = 'Firebase is offline or unavailable.';
       return false;
     }
     final shopCode = _currentShop!.shopCode.trim();
-    if (shopCode.isEmpty) return false;
+    if (shopCode.isEmpty) {
+      _lastRateCardPublishError = 'Shop code is empty.';
+      return false;
+    }
 
     final db = await _dbHelper.database;
     final prodRows = await db.query(
@@ -498,13 +512,30 @@ extension ShopSyncEntitiesExtension on ShopSyncService {
             })
         .toList();
 
-    final custom = ShopCustomizationService.instance;
+    var safeShopName = custom.shopName.trim();
+    if (safeShopName.isEmpty) {
+      safeShopName = _currentShop!.shopName.trim();
+    }
+    if (safeShopName.isEmpty) {
+      safeShopName = 'Shop';
+    }
+    if (safeShopName.length > 120) {
+      safeShopName = safeShopName.substring(0, 120);
+    }
+
+    var safeWaUrl = custom.whatsappChannelUrl.trim();
+    if (safeWaUrl.isNotEmpty &&
+        !safeWaUrl.startsWith('http://') &&
+        !safeWaUrl.startsWith('https://')) {
+      safeWaUrl = 'https://$safeWaUrl';
+    }
+
     final payload = <String, dynamic>{
       'shopCode': shopCode,
-      'shopName': custom.shopName,
-      'shopPhone': custom.shopPhone,
-      'shopAddress': custom.shopAddress,
-      'whatsappChannelUrl': custom.whatsappChannelUrl,
+      'shopName': safeShopName,
+      'shopPhone': custom.shopPhone.trim(),
+      'shopAddress': custom.shopAddress.trim(),
+      'whatsappChannelUrl': safeWaUrl,
       'updatedAt': DateTime.now().toIso8601String(),
       'products': productsPayload,
       'recentChanges': recentChanges,
@@ -515,9 +546,19 @@ extension ShopSyncEntitiesExtension on ShopSyncService {
           .collection('public_rate_cards')
           .doc(shopCode)
           .set(payload);
+      _lastRateCardPublishError = null;
+      _lastRateCardPublishedCount = productsPayload.length;
+      _lastRateCardChangesCount = recentChanges.length;
       return true;
     } catch (e) {
       debugPrint('Error publishing public rate card: $e');
+      final msg = e.toString();
+      if (msg.contains('permission-denied')) {
+        _lastRateCardPublishError =
+            'Permission denied by Firestore rules. Deploy firestore.rules & check Cloud Sync login.';
+      } else {
+        _lastRateCardPublishError = 'Failed to publish rate card: $e';
+      }
       return false;
     }
   }

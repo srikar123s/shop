@@ -53,6 +53,9 @@ class ShopSyncService extends ChangeNotifier {
   bool _isFirebaseAvailable = false;
   Timer? _notifyDebounceTimer;
   bool _isFlushingOutbox = false;
+  String? _lastRateCardPublishError;
+  int _lastRateCardPublishedCount = 0;
+  int _lastRateCardChangesCount = 0;
 
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _productsSub;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _ordersSub;
@@ -86,6 +89,9 @@ class ShopSyncService extends ChangeNotifier {
       _currentShop != null &&
       _currentShop!.shopCode.isNotEmpty;
   bool get isFirebaseAvailable => _isFirebaseAvailable;
+  String? get lastRateCardPublishError => _lastRateCardPublishError;
+  int get lastRateCardPublishedCount => _lastRateCardPublishedCount;
+  int get lastRateCardChangesCount => _lastRateCardChangesCount;
   String get deviceId => _deviceId ?? 'unknown';
   bool get isOwner =>
       ShopCustomizationService.instance.isPureOfflineMode ||

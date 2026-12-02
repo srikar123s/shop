@@ -38,6 +38,99 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
     with WidgetsBindingObserver {
   final _customService = ShopCustomizationService.instance;
   bool _remindersEnabled = true;
+  String? _expandedSection;
+
+  void _toggleSection(String sectionId) {
+    setState(() {
+      _expandedSection = _expandedSection == sectionId ? null : sectionId;
+    });
+  }
+
+  Widget _buildSettingsCategoryCard({
+    required String id,
+    required IconData icon,
+    required Color iconColor,
+    required Color iconBg,
+    required String title,
+    required String subtitle,
+    Color? titleColor,
+    required List<Widget> children,
+  }) {
+    final isExpanded = _expandedSection == id;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: isExpanded
+              ? iconColor.withValues(alpha: 0.35)
+              : Colors.grey.shade200,
+        ),
+      ),
+      child: Column(
+        children: [
+          InkWell(
+            borderRadius: isExpanded
+                ? const BorderRadius.vertical(top: Radius.circular(14))
+                : BorderRadius.circular(14),
+            onTap: () => _toggleSection(id),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: iconBg,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(icon, color: iconColor, size: 22),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
+                            color: titleColor,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Icon(
+                    isExpanded
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    color: Colors.grey.shade600,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (isExpanded) ...[
+            const Divider(height: 1),
+            ...children,
+          ],
+        ],
+      ),
+    );
+  }
 
   // Background delivery diagnostics
   Map<String, dynamic> _diagnostics = const <String, dynamic>{};
@@ -625,72 +718,68 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
         .map((c) => '+${c % 1 == 0 ? c.toInt() : c}')
         .join('  ');
 
+    final bool canManageData =
+        const bool.fromEnvironment('STANDALONE_LOCAL', defaultValue: false) ||
+            _customService.isPureOfflineMode ||
+            !ShopSyncService.instance.hasShop ||
+            ShopSyncService.instance.currentShop?.isOwner == true;
+    final bool showCloudSync = !_customService.isPureOfflineMode &&
+        !const bool.fromEnvironment('STANDALONE_LOCAL', defaultValue: false);
+
+    final profileSummaryParts = <String>[_customService.shopName];
+    if (_customService.shopPhone.isNotEmpty) {
+      profileSummaryParts.add(_customService.shopPhone);
+    }
+    if (_customService.upiId.isNotEmpty) {
+      profileSummaryParts.add('UPI set');
+    }
+
+    final syncSummary = showCloudSync
+        ? (ShopSyncService.instance.hasShop
+            ? 'Connected (${ShopSyncService.instance.currentShop?.shopCode ?? ''})${StorageMonitorService.instance.status != null ? ' • ${StorageMonitorService.instance.status!.utilizationPercent.toStringAsFixed(0)}% used' : ''}'
+            : 'Products, Cloud Sync & Storage')
+        : 'Manage Products & Catalog';
+
     return Scaffold(
       appBar: AppBar(title: Text(s.t('shopSettings'))),
       body: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         children: <Widget>[
-          // Shop Name & Branding
-          Text(
-            'SHOP BRANDING & IDENTITY',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-              color: Colors.grey.shade700,
-              letterSpacing: 0.5,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Card(
-            child: ListTile(
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              leading: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0F766E).withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(10),
+          // 1. Shop Profile, Invoice & Rate Links
+          _buildSettingsCategoryCard(
+            id: 'profile',
+            icon: Icons.storefront_rounded,
+            iconColor: const Color(0xFF0F766E),
+            iconBg: const Color(0xFF0F766E).withValues(alpha: 0.1),
+            title: 'Shop Identity, Invoice & UPI',
+            subtitle: profileSummaryParts.join(' • '),
+            children: [
+              ListTile(
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                leading: const Icon(Icons.storefront_rounded,
+                    color: Color(0xFF0F766E)),
+                title: Text(
+                  _customService.shopName,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 15),
                 ),
-                child: const Icon(Icons.storefront_rounded,
-                    color: Color(0xFF0F766E), size: 24),
-              ),
-              title: Text(
-                _customService.shopName,
-                style:
-                    const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-              ),
-              subtitle: const Text(
-                'Shown in header, receipts, and order estimates',
-                style: TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-              trailing: FilledButton.tonal(
-                style: FilledButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
+                subtitle: const Text(
+                  'Shown in header, receipts, and order estimates',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
                 ),
-                onPressed: _editShopNameDialog,
-                child: const Text('Change'),
+                trailing: FilledButton.tonal(
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: _editShopNameDialog,
+                  child: const Text('Change'),
+                ),
               ),
-            ),
-          ),
-          const SizedBox(height: 20),
-
-          // Invoice, UPI & Digital Stamp
-          Text(
-            s.t('invoiceUpiStampSection'),
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-              color: Colors.grey.shade700,
-              letterSpacing: 0.5,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Card(
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.phone_outlined,
-                      color: Color(0xFF0F766E)),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.phone_outlined,
+                    color: Color(0xFF0F766E)),
                   title: Text(s.t('shopPhoneNumber'),
                       style: const TextStyle(
                           fontWeight: FontWeight.bold, fontSize: 14)),
@@ -899,141 +988,113 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
                   ),
                 ],
               ],
-            ),
           ),
-          const SizedBox(height: 20),
 
-          // Quantity Step Shortcuts (+ chips)
-          Text(
-            s.t('orderingShortcutsSection'),
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-              color: Colors.grey.shade700,
-              letterSpacing: 0.5,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Card(
-            child: ListTile(
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              leading: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: Colors.amber.shade50,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(Icons.touch_app_rounded,
-                    color: Colors.amber.shade900, size: 24),
-              ),
-              title: const Text(
-                'Quantity Step Shortcuts (+ chips)',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              subtitle: Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  'Default: $shortcutLabels\nTap to configure for all or specific items',
-                  style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
-                ),
-              ),
-              trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-              onTap: () {
-                if (!ShopSyncService.instance.canChangeShortcuts) {
-                  TopNotificationService.showTopNotification(
-                    context: context,
-                    message:
-                        'Permission Denied: Only Master Device can modify quantity shortcuts.',
-                    isError: true,
-                  );
-                  return;
-                }
-                Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => QuantityShortcutsScreen(
-                      productRepository: widget.productRepository,
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 20),
-
-          // Language Preferences
-          Text(
-            s.t('language').toUpperCase(),
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-              color: Colors.grey.shade700,
-              letterSpacing: 0.5,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.translate,
-                          color: theme.colorScheme.primary, size: 20),
-                      const SizedBox(width: 10),
-                      const Text(
-                        'Display Language',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 15),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: SegmentedButton<String>(
-                      segments: const <ButtonSegment<String>>[
-                        ButtonSegment<String>(
-                          value: 'en',
-                          label: Text('English',
-                              style: TextStyle(fontWeight: FontWeight.w700)),
-                          icon: Icon(Icons.language, size: 16),
-                        ),
-                        ButtonSegment<String>(
-                          value: 'te',
-                          label: Text('తెలుగు',
-                              style: TextStyle(fontWeight: FontWeight.w700)),
+          // 2. Language & Ordering Shortcuts
+          _buildSettingsCategoryCard(
+            id: 'preferences',
+            icon: Icons.tune_rounded,
+            iconColor: Colors.amber.shade900,
+            iconBg: Colors.amber.shade50,
+            title: 'Language & Quantity Shortcuts',
+            subtitle:
+                '${widget.locale.languageCode == 'te' ? 'తెలుగు' : 'English'} • Shortcuts: $shortcutLabels',
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.translate,
+                            color: theme.colorScheme.primary, size: 20),
+                        const SizedBox(width: 10),
+                        const Text(
+                          'Display Language',
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 15),
                         ),
                       ],
-                      selected: <String>{widget.locale.languageCode},
-                      onSelectionChanged: (selection) =>
-                          widget.onLocaleChanged(Locale(selection.first)),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<String>(
+                        segments: const <ButtonSegment<String>>[
+                          ButtonSegment<String>(
+                            value: 'en',
+                            label: Text('English',
+                                style: TextStyle(fontWeight: FontWeight.w700)),
+                            icon: Icon(Icons.language, size: 16),
+                          ),
+                          ButtonSegment<String>(
+                            value: 'te',
+                            label: Text('తెలుగు',
+                                style: TextStyle(fontWeight: FontWeight.w700)),
+                          ),
+                        ],
+                        selected: <String>{widget.locale.languageCode},
+                        onSelectionChanged: (selection) =>
+                            widget.onLocaleChanged(Locale(selection.first)),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
+              const Divider(height: 1),
+              ListTile(
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                leading: Icon(Icons.touch_app_rounded,
+                    color: Colors.amber.shade900, size: 24),
+                title: const Text(
+                  'Quantity Step Shortcuts (+ chips)',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    'Default: $shortcutLabels\nTap to configure for all or specific items',
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                  ),
+                ),
+                trailing: const Icon(Icons.chevron_right, color: Colors.grey),
+                onTap: () {
+                  if (!ShopSyncService.instance.canChangeShortcuts) {
+                    TopNotificationService.showTopNotification(
+                      context: context,
+                      message:
+                          'Permission Denied: Only Master Device can modify quantity shortcuts.',
+                      isError: true,
+                    );
+                    return;
+                  }
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => QuantityShortcutsScreen(
+                        productRepository: widget.productRepository,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
           ),
-          const SizedBox(height: 20),
 
-          // Order & Procurement Reminders
-          Text(
-            'ORDER & PROCUREMENT NOTIFICATIONS',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-              color: Colors.grey.shade700,
-              letterSpacing: 0.5,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Card(
-            child: Column(
-              children: [
-                SwitchListTile(
+          // 3. Notifications & Reminders
+          _buildSettingsCategoryCard(
+            id: 'notifications',
+            icon: Icons.notifications_active_outlined,
+            iconColor: Colors.teal.shade700,
+            iconBg: Colors.teal.shade50,
+            title: 'Notifications & Reminders',
+            subtitle: _remindersEnabled
+                ? 'Active • Pending, Procurement, Khata, Reports & Alerts'
+                : 'Paused • Tap to enable & configure',
+            children: [
+              SwitchListTile(
                   contentPadding:
                       const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                   secondary: Container(
@@ -2175,339 +2236,235 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
                   ),
                 ),
               ],
-            ),
           ),
-          const SizedBox(height: 20),
 
-          // Inventory & Catalog
-          Text(
-            'INVENTORY & CATALOG',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-              color: Colors.grey.shade700,
-              letterSpacing: 0.5,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Card(
-            child: ListTile(
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              leading: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: Colors.teal.shade50,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(Icons.inventory_2_outlined,
+          // 4. Inventory, Cloud Sync & Storage
+          _buildSettingsCategoryCard(
+            id: 'catalog_sync',
+            icon: Icons.cloud_sync_rounded,
+            iconColor: Colors.indigo.shade700,
+            iconBg: Colors.indigo.shade50,
+            title: 'Catalog, Cloud Sync & Storage',
+            subtitle: syncSummary,
+            children: [
+              ListTile(
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                leading: Icon(Icons.inventory_2_outlined,
                     color: Colors.teal.shade700),
-              ),
-              title: Text(
-                s.t('manageProducts'),
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
-              subtitle: Text(
-                s.t('manageProductsHint'),
-                style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-              ),
-              trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => SimpleProductAdminScreen(
-                        productRepository: widget.productRepository),
-                  ),
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 20),
-
-          // Shop Cloud Sync & Partner Access
-          if (!_customService.isPureOfflineMode &&
-              !const bool.fromEnvironment('STANDALONE_LOCAL',
-                  defaultValue: false)) ...[
-            Text(
-              'SHOP CLOUD SYNC & PARTNERS',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: Colors.grey.shade700,
-                letterSpacing: 0.5,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Card(
-              child: ListTile(
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                leading: Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Colors.indigo.shade50,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(Icons.cloud_sync_rounded,
-                      color: Colors.indigo.shade700),
-                ),
-                title: Text(s.t('shopSyncPartnerDevices'),
-                    style: const TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text(
-                  ShopSyncService.instance.hasShop
-                      ? 'Connected to ${ShopSyncService.instance.currentShop?.shopName} (${ShopSyncService.instance.currentShop?.shopCode})'
-                      : 'Pair & sync products and live orders with family / partner devices',
-                  style: const TextStyle(fontSize: 12),
-                ),
-                trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => const ShopSyncScreen(),
-                    ),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(height: 8),
-            Card(
-              child: ListTile(
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                leading: Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Colors.teal.shade50,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(Icons.storage_rounded,
-                      color: Colors.teal.shade700),
-                ),
                 title: Text(
-                  s.t('storageManagement'),
+                  s.t('manageProducts'),
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
                 subtitle: Text(
-                  StorageMonitorService.instance.status != null
-                      ? '${StorageMonitorService.instance.status!.utilizationPercent.toStringAsFixed(1)}% used • ${StorageMonitorService.instance.status!.remainingMb.toStringAsFixed(1)} MB free'
-                      : 'Monitor cloud storage, auto-archiving & backups',
-                  style: const TextStyle(fontSize: 12),
+                  s.t('manageProductsHint'),
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                 ),
                 trailing: const Icon(Icons.chevron_right, color: Colors.grey),
                 onTap: () {
                   Navigator.push(
                     context,
                     MaterialPageRoute<void>(
-                      builder: (_) => const StorageManagementScreen(),
+                      builder: (_) => SimpleProductAdminScreen(
+                          productRepository: widget.productRepository),
                     ),
                   );
                 },
               ),
-            ),
-            const SizedBox(height: 20),
-          ],
-
-          // Data Management & Clear (Master Device / Local Only)
-          if (const bool.fromEnvironment('STANDALONE_LOCAL',
-                  defaultValue: false) ||
-              _customService.isPureOfflineMode ||
-              !ShopSyncService.instance.hasShop ||
-              ShopSyncService.instance.currentShop?.isOwner == true) ...[
-            Text(
-              'DATA MANAGEMENT & CLEAR',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: Colors.red.shade800,
-                letterSpacing: 0.5,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Card(
-              child: Column(
-                children: [
-                  ListTile(
-                    contentPadding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                    leading: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Colors.amber.shade50,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(Icons.receipt_long_outlined,
-                          color: Colors.amber.shade800),
-                    ),
-                    title: const Text('Clear Past Order History',
-                        style: TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: const Text(
-                      'Delete all past orders and bills. Products and customers remain safe.',
-                      style: TextStyle(fontSize: 12, color: Colors.grey),
-                    ),
-                    trailing: FilledButton.tonal(
-                      style: FilledButton.styleFrom(
-                        foregroundColor: Colors.red.shade800,
-                        backgroundColor: Colors.red.shade50,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      onPressed: _clearOrderHistoryDialog,
-                      child: const Text('Clear Orders'),
-                    ),
+              if (showCloudSync) ...[
+                const Divider(height: 1),
+                ListTile(
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                  leading: Icon(Icons.cloud_sync_rounded,
+                      color: Colors.indigo.shade700),
+                  title: Text(s.t('shopSyncPartnerDevices'),
+                      style: const TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: Text(
+                    ShopSyncService.instance.hasShop
+                        ? 'Connected to ${ShopSyncService.instance.currentShop?.shopName} (${ShopSyncService.instance.currentShop?.shopCode})'
+                        : 'Pair & sync products and live orders with family / partner devices',
+                    style: const TextStyle(fontSize: 12),
                   ),
-                  const Divider(height: 1),
-                  ListTile(
-                    contentPadding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                    leading: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Colors.orange.shade50,
-                        borderRadius: BorderRadius.circular(10),
+                  trailing: const Icon(Icons.chevron_right, color: Colors.grey),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => const ShopSyncScreen(),
                       ),
-                      child: Icon(Icons.inventory_2_outlined,
-                          color: Colors.orange.shade800),
-                    ),
-                    title: const Text('Clear Products Catalog',
-                        style: TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: const Text(
-                      'Delete all products from inventory. Past orders remain safe.',
-                      style: TextStyle(fontSize: 12, color: Colors.grey),
-                    ),
-                    trailing: FilledButton.tonal(
-                      style: FilledButton.styleFrom(
-                        foregroundColor: Colors.red.shade800,
-                        backgroundColor: Colors.red.shade50,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      onPressed: _clearProductsCatalogDialog,
-                      child: const Text('Clear Catalog'),
-                    ),
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    contentPadding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                    leading: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Colors.red.shade50,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child:
-                          const Icon(Icons.delete_forever, color: Colors.red),
-                    ),
-                    title: const Text('Reset All Shop Data',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, color: Colors.red)),
-                    subtitle: const Text(
-                      'Factory reset: delete all orders, products, and customers.',
-                      style: TextStyle(fontSize: 12, color: Colors.grey),
-                    ),
-                    trailing: FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: Colors.red.shade700,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      onPressed: _resetAllShopDataDialog,
-                      child: const Text('Reset All'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 20),
-          ],
-
-          // Documentation & User Manual
-          Text(
-            s.t('helpManualSection'),
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-              color: Colors.grey.shade700,
-              letterSpacing: 0.5,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Card(
-            child: ListTile(
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              leading: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0F766E).withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(10),
+                    );
+                  },
                 ),
-                child: const Icon(Icons.menu_book_rounded,
-                    color: Color(0xFF0F766E), size: 24),
-              ),
-              title: const Text(
-                'App Documentation & User Manual',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-              ),
-              subtitle: const Text(
-                'Detailed pin-to-pin guide for orders, khata, sync, thermal printing & settings',
-                style: TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-              trailing: const Icon(Icons.chevron_right, color: Colors.grey),
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => const AppDocumentationScreen(),
+                const Divider(height: 1),
+                ListTile(
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                  leading:
+                      Icon(Icons.storage_rounded, color: Colors.teal.shade700),
+                  title: Text(
+                    s.t('storageManagement'),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
-                );
-              },
-            ),
+                  subtitle: Text(
+                    StorageMonitorService.instance.status != null
+                        ? '${StorageMonitorService.instance.status!.utilizationPercent.toStringAsFixed(1)}% used • ${StorageMonitorService.instance.status!.remainingMb.toStringAsFixed(1)} MB free'
+                        : 'Monitor cloud storage, auto-archiving & backups',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_right, color: Colors.grey),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => const StorageManagementScreen(),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ],
           ),
-          const SizedBox(height: 20),
 
-          // App Details
-          Text(
-            s.t('aboutSection'),
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w800,
-              color: Colors.grey.shade700,
-              letterSpacing: 0.5,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: Colors.blue.shade50,
-                      borderRadius: BorderRadius.circular(10),
+          // 5. Data Management & Clear (Master Device / Local Only)
+          if (canManageData)
+            _buildSettingsCategoryCard(
+              id: 'data',
+              icon: Icons.cleaning_services_outlined,
+              iconColor: Colors.red.shade700,
+              iconBg: Colors.red.shade50,
+              title: 'Data Management & Clear',
+              titleColor: Colors.red.shade800,
+              subtitle: 'Clear past order history, clear catalog, or reset app',
+              children: [
+                ListTile(
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  leading: Icon(Icons.receipt_long_outlined,
+                      color: Colors.amber.shade800),
+                  title: const Text('Clear Past Order History',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: const Text(
+                    'Delete all past orders and bills. Products and customers remain safe.',
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                  trailing: FilledButton.tonal(
+                    style: FilledButton.styleFrom(
+                      foregroundColor: Colors.red.shade800,
+                      backgroundColor: Colors.red.shade50,
+                      visualDensity: VisualDensity.compact,
                     ),
-                    child: Icon(Icons.info_outline, color: Colors.blue.shade700),
+                    onPressed: _clearOrderHistoryDialog,
+                    child: const Text('Clear Orders'),
                   ),
-                  const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _customService.shopName,
-                        style: const TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 14),
-                      ),
-                      const SizedBox(height: 2),
-                      const Text(
-                        'Version ${String.fromEnvironment('APP_VERSION', defaultValue: '1.2.0')} • Offline SQLite DB & Cloud Ready',
-                        style: TextStyle(fontSize: 12, color: Colors.grey),
-                      ),
-                    ],
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  leading: Icon(Icons.inventory_2_outlined,
+                      color: Colors.orange.shade800),
+                  title: const Text('Clear Products Catalog',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: const Text(
+                    'Delete all products from inventory. Past orders remain safe.',
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
                   ),
-                ],
-              ),
+                  trailing: FilledButton.tonal(
+                    style: FilledButton.styleFrom(
+                      foregroundColor: Colors.red.shade800,
+                      backgroundColor: Colors.red.shade50,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: _clearProductsCatalogDialog,
+                    child: const Text('Clear Catalog'),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  leading: const Icon(Icons.delete_forever, color: Colors.red),
+                  title: const Text('Reset All Shop Data',
+                      style: TextStyle(
+                          fontWeight: FontWeight.bold, color: Colors.red)),
+                  subtitle: const Text(
+                    'Factory reset: delete all orders, products, and customers.',
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                  trailing: FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.red.shade700,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: _resetAllShopDataDialog,
+                    child: const Text('Reset All'),
+                  ),
+                ),
+              ],
             ),
+
+          // 6. Help, Manual & App Info
+          _buildSettingsCategoryCard(
+            id: 'about',
+            icon: Icons.menu_book_rounded,
+            iconColor: Colors.blue.shade700,
+            iconBg: Colors.blue.shade50,
+            title: 'User Manual & App Info',
+            subtitle:
+                'Documentation, guide & Version ${String.fromEnvironment('APP_VERSION', defaultValue: '1.2.0')}',
+            children: [
+              ListTile(
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                leading: const Icon(Icons.menu_book_rounded,
+                    color: Color(0xFF0F766E)),
+                title: const Text(
+                  'App Documentation & User Manual',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                ),
+                subtitle: const Text(
+                  'Detailed pin-to-pin guide for orders, khata, sync, thermal printing & settings',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+                trailing: const Icon(Icons.chevron_right, color: Colors.grey),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const AppDocumentationScreen(),
+                    ),
+                  );
+                },
+              ),
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    Icon(Icons.info_outline, color: Colors.blue.shade700),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _customService.shopName,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 14),
+                          ),
+                          const SizedBox(height: 2),
+                          const Text(
+                            'Version ${String.fromEnvironment('APP_VERSION', defaultValue: '1.2.0')} • Offline SQLite DB & Cloud Ready',
+                            style: TextStyle(fontSize: 12, color: Colors.grey),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),

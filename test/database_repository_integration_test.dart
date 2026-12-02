@@ -982,6 +982,19 @@ void main() {
       expect(changes.first.newPrice, 460.0);
       expect(changes.first.isIncrease, isTrue);
 
+      // Non-price metadata edit must preserve priceUpdatedAt without logging price_changes
+      final beforeMetaEdit = await productRepo.getProductById(prodId);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await productRepo.upsertProduct(
+        beforeMetaEdit!.copyWith(category: 'Power Tools'),
+      );
+      final afterMetaEdit = await productRepo.getProductById(prodId);
+      expect(
+        afterMetaEdit!.priceUpdatedAt?.toIso8601String(),
+        beforeMetaEdit.priceUpdatedAt?.toIso8601String(),
+      );
+      expect((await productRepo.getRecentPriceChanges(days: 7)).length, 1);
+
       // Create customer + order buying this product -> getPastBuyersForProduct finds them
       final buyer = await customerRepo.createCustomer(
         name: 'Shiva Constructions',

@@ -745,6 +745,9 @@ class ShareService {
     }
   }
 
+  static String _formatRate(double v) =>
+      v % 1 == 0 ? v.toInt().toString() : v.toStringAsFixed(2);
+
   /// Generates a clean Rate Change Poster PNG (or multi-page PNGs) and shares it with a formatted
   /// WhatsApp summary + Live Rate Card link + WhatsApp Channel link.
   static Future<void> sharePriceChanges(
@@ -766,7 +769,7 @@ class ShareService {
           ? ' (${c.variantLabel})'
           : '';
       sb.writeln(
-          '• *${c.productName}$variant*: ₹${c.oldPrice.toStringAsFixed(0)} → ₹${c.newPrice.toStringAsFixed(0)} / ${c.unit} $arrow');
+          '• *${c.productName}$variant*: ₹${_formatRate(c.oldPrice)} → ₹${_formatRate(c.newPrice)} / ${c.unit} $arrow');
     }
     if (changes.length > 35) {
       sb.writeln('...and ${changes.length - 35} more updates.');
@@ -889,7 +892,7 @@ class ShareService {
             FontWeight.normal, const Color(0xFF64748B),
             width: 350);
 
-        _drawText(canvas, '₹${c.oldPrice.toStringAsFixed(0)}', 410, y + 14, 14,
+        _drawText(canvas, '₹${_formatRate(c.oldPrice)}', 410, y + 14, 14,
             FontWeight.w600, const Color(0xFF64748B),
             width: 130, textAlign: TextAlign.right);
 
@@ -898,7 +901,7 @@ class ShareService {
         final arrow = c.isIncrease ? '▲' : '▼';
         _drawText(
           canvas,
-          '₹${c.newPrice.toStringAsFixed(0)} $arrow',
+          '₹${_formatRate(c.newPrice)} $arrow',
           560,
           y + 12,
           16.5,

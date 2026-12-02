@@ -167,9 +167,14 @@ class ProductRepository {
           : ((existingRow?.cloudId != null && existingRow!.cloudId!.isNotEmpty)
               ? existingRow.cloudId!
               : DatabaseHelper.generateUuidV4());
+      final priceChanged = existingRow == null ||
+          existingRow.priceUpdatedAt == null ||
+          _hasAnyPriceChanged(existingRow, product);
+      final effectivePriceUpdatedAt =
+          priceChanged ? now : existingRow.priceUpdatedAt;
       final productWithMeta = product.copyWith(
         cloudId: effectiveCloudId,
-        priceUpdatedAt: now,
+        priceUpdatedAt: effectivePriceUpdatedAt,
         updatedAt: now,
       );
       final mapData = productWithMeta.toMap();
@@ -217,6 +222,11 @@ class ProductRepository {
               ? product.cloudId!
               : DatabaseHelper.generateUuidV4());
       final mapData = product.toMap();
+      final priceChanged = previousRow.priceUpdatedAt == null ||
+          _hasAnyPriceChanged(previousRow, product);
+      final effectivePriceUpdatedIso = priceChanged
+          ? nowIso
+          : previousRow.priceUpdatedAt!.toIso8601String();
       await db.update(
         'products',
         {
@@ -225,7 +235,7 @@ class ProductRepository {
           'category': product.category,
           'is_active': product.isActive ? 1 : 0,
           'configuration': mapData['configuration'],
-          'price_updated_at': nowIso,
+          'price_updated_at': effectivePriceUpdatedIso,
           'updated_at': nowIso,
           'deleted_at': null,
           'needs_review': product.needsReview ? 1 : 0,
@@ -302,6 +312,10 @@ class ProductRepository {
               : ((product.cloudId != null && product.cloudId!.isNotEmpty)
                   ? product.cloudId!
                   : DatabaseHelper.generateUuidV4());
+          final priceChanged = previousRow.priceUpdatedAt == null ||
+              _hasAnyPriceChanged(previousRow, product);
+          final effectivePriceUpdatedAt =
+              priceChanged ? now : previousRow.priceUpdatedAt!;
           await txn.update(
             'products',
             {
@@ -310,7 +324,7 @@ class ProductRepository {
               'category': product.category,
               'is_active': product.isActive ? 1 : 0,
               'configuration': mapData['configuration'],
-              'price_updated_at': nowIso,
+              'price_updated_at': effectivePriceUpdatedAt.toIso8601String(),
               'updated_at': nowIso,
               'deleted_at': null,
               'needs_review': product.needsReview ? 1 : 0,
@@ -328,7 +342,7 @@ class ProductRepository {
           savedProducts.add(product.copyWith(
             id: id,
             cloudId: cloudId,
-            priceUpdatedAt: now,
+            priceUpdatedAt: effectivePriceUpdatedAt,
             updatedAt: now,
             createdAt: DateTime.tryParse(existing.first['created_at']?.toString() ?? '') ?? now,
           ));
@@ -437,6 +451,7 @@ class ProductRepository {
           debugPrint('Error syncing confirmed product: $e');
         });
       }
+      ShopSyncService.instance.publishPublicRateCard().catchError((_) => false);
     }).catchError((e) {
       debugPrint('Error fetching product for confirm sync: $e');
     }));
@@ -459,6 +474,7 @@ class ProductRepository {
           debugPrint('Error syncing active product: $e');
         });
       }
+      ShopSyncService.instance.publishPublicRateCard().catchError((_) => false);
     }).catchError((e) {
       debugPrint('Error fetching product for active sync: $e');
     }));
@@ -517,6 +533,19 @@ class ProductRepository {
     return map;
   }
 
+  static bool _hasAnyPriceChanged(Product previous, Product next) {
+    final prevPrices = _extractComparablePrices(previous);
+    final nextPrices = _extractComparablePrices(next);
+    if (prevPrices.length != nextPrices.length) return true;
+    for (final entry in nextPrices.entries) {
+      final prev = prevPrices[entry.key];
+      if (prev == null || (entry.value.price - prev.price).abs() >= 0.01) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   Future<void> _recordPriceChanges(
     DatabaseExecutor txn, {
     required int productId,
@@ -530,8 +559,15 @@ class ProductRepository {
     final unit = next.configuration.defaultUnit ?? 'pcs';
     final tsIso = timestamp.toIso8601String();
 
+    final fallbackSinglePrev = prevPrices.length == 1
+        ? prevPrices.values.first
+        : prevPrices['standard'];
+
     for (final entry in nextPrices.entries) {
-      final prev = prevPrices[entry.key];
+      final prev = prevPrices[entry.key] ??
+          ((nextPrices.length == 1 || entry.key == 'standard')
+              ? fallbackSinglePrev
+              : null);
       if (prev == null) continue;
       if ((entry.value.price - prev.price).abs() >= 0.01) {
         await txn.insert('price_changes', {
@@ -630,5 +666,6 @@ class ProductRepository {
         }));
       }
     }
+    unawaited(ShopSyncService.instance.publishPublicRateCard().catchError((_) => false));
   }
 }
