@@ -17,6 +17,7 @@ import 'package:shop/services/invoice_pdf_service.dart';
 import 'package:shop/services/share_service.dart';
 import 'package:shop/services/shop_sync_service.dart';
 import 'package:shop/services/shop_customization_service.dart';
+import 'package:shop/services/top_notification_service.dart';
 
 import 'package:shop/widgets/large_action_button.dart';
 import 'package:shop/widgets/order_fulfillment_widgets.dart';
@@ -199,11 +200,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       return;
     }
     setState(() => _saving = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(AppLocalizations.of(context).t('changesSaved')),
-        duration: const Duration(seconds: 3),
-      ),
+    TopNotificationService.showTopNotification(
+      context: context,
+      message: AppLocalizations.of(context).t('changesSaved'),
     );
 
     await _load();
@@ -297,11 +296,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         await widget.orderRepository.closeOrderWithAllGiven(order.id!);
         await _load();
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('${order.formattedOrderId} marked as completed.'),
-              backgroundColor: Colors.teal,
-            ),
+          TopNotificationService.showTopNotification(
+            context: context,
+            message: '${order.formattedOrderId} marked as completed.',
           );
         }
       }
@@ -470,27 +467,21 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       );
       await _load();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
+        TopNotificationService.showTopNotification(
+          context: context,
+          message:
               '${order.formattedOrderId} closed. Bill adjusted to ₹${deliveredBreakdown.grandTotal.toStringAsFixed(2)} for delivered goods.',
-            ),
-            backgroundColor: Colors.teal,
-            duration: const Duration(seconds: 4),
-          ),
+          duration: const Duration(seconds: 4),
         );
       }
     } else if (choice == 'all_given') {
       await widget.orderRepository.closeOrderWithAllGiven(order.id!);
       await _load();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-                '${order.formattedOrderId} marked fully delivered & completed.'),
-            backgroundColor: Colors.teal,
-            duration: const Duration(seconds: 3),
-          ),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message:
+              '${order.formattedOrderId} marked fully delivered & completed.',
         );
       }
     }
@@ -645,11 +636,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final upiId = shopService.upiId.trim();
     final shopName = shopService.shopName.trim();
     if (order.isFullyPaid || (order.dueAmount <= 0.01 && order.estimateTotal > 0)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Order is already fully paid!'),
-          backgroundColor: Color(0xFF0F766E),
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Order is already fully paid!',
       );
       return;
     }
@@ -657,11 +646,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         order.dueAmount > 0 ? order.dueAmount : order.estimateTotal;
 
     if (upiId.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please set your UPI ID first in Shop Settings!'),
-          backgroundColor: Colors.orange,
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Please set your UPI ID first in Shop Settings!',
+        isError: true,
       );
       return;
     }
@@ -968,12 +956,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 if (ctx.mounted) Navigator.pop(ctx);
                 await _load();
                 if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                          'Payment of ₹${entered.toStringAsFixed(2)} recorded!'),
-                      backgroundColor: const Color(0xFF0F766E),
-                    ),
+                  TopNotificationService.showTopNotification(
+                    context: context,
+                    message:
+                        'Payment of ₹${entered.toStringAsFixed(2)} recorded!',
                   );
                 }
               },
@@ -1484,11 +1470,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           }
                           await _load();
                           if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Bill updated successfully!'),
-                                backgroundColor: Color(0xFF0F766E),
-                              ),
+                            TopNotificationService.showTopNotification(
+                              context: context,
+                              message: 'Bill updated successfully!',
                             );
                           }
                         },

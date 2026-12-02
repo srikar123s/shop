@@ -12,9 +12,12 @@ import 'package:timezone/timezone.dart' as tz;
 import 'package:shop/app_keys.dart';
 import 'package:shop/database/database_helper.dart';
 import 'package:shop/repositories/customer_repository.dart';
+import 'package:shop/repositories/delivery_repository.dart';
 import 'package:shop/repositories/order_repository.dart';
 import 'package:shop/repositories/product_repository.dart';
+import 'package:shop/screens/delivery_partners_screen.dart';
 import 'package:shop/screens/history_screen.dart';
+import 'package:shop/screens/khata_book_screen.dart';
 import 'package:shop/screens/procurement_screen.dart';
 import 'package:shop/screens/simple_product_admin_screen.dart';
 import 'package:shop/services/backup_service.dart';
@@ -24,6 +27,74 @@ enum NotificationScheduleMode {
   hourly, // Every 1 hour from 7 AM - 9 PM
   every2Hours, // Every 2 hours from 8 AM - 8 PM
   scheduled, // Custom user-defined times of day
+}
+
+/// User-defined custom shop reminder (title, optional note, time, and optional weekdays).
+class CustomReminderItem {
+  const CustomReminderItem({
+    required this.id,
+    required this.title,
+    this.note = '',
+    required this.hour,
+    required this.minute,
+    this.weekdays = const <int>[], // 1=Mon..7=Sun; empty = every day
+    this.enabled = true,
+  });
+
+  final int id;
+  final String title;
+  final String note;
+  final int hour;
+  final int minute;
+  final List<int> weekdays;
+  final bool enabled;
+
+  CustomReminderItem copyWith({
+    int? id,
+    String? title,
+    String? note,
+    int? hour,
+    int? minute,
+    List<int>? weekdays,
+    bool? enabled,
+  }) {
+    return CustomReminderItem(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      note: note ?? this.note,
+      hour: hour ?? this.hour,
+      minute: minute ?? this.minute,
+      weekdays: weekdays ?? this.weekdays,
+      enabled: enabled ?? this.enabled,
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'title': title,
+        'note': note,
+        'hour': hour,
+        'minute': minute,
+        'weekdays': weekdays,
+        'enabled': enabled,
+      };
+
+  factory CustomReminderItem.fromMap(Map<String, dynamic> map) {
+    final rawDays = map['weekdays'] as List<dynamic>? ?? const [];
+    return CustomReminderItem(
+      id: (map['id'] as num?)?.toInt() ??
+          DateTime.now().millisecondsSinceEpoch & 0x7FFFFFFF,
+      title: (map['title'] as String?) ?? 'Shop Reminder',
+      note: (map['note'] as String?) ?? '',
+      hour: ((map['hour'] as num?)?.toInt() ?? 9).clamp(0, 23),
+      minute: ((map['minute'] as num?)?.toInt() ?? 0).clamp(0, 59),
+      weekdays: rawDays
+          .map((e) => (e as num?)?.toInt() ?? 0)
+          .where((d) => d >= 1 && d <= 7)
+          .toList(),
+      enabled: map['enabled'] != false,
+    );
+  }
 }
 
 class AppNotificationService {
@@ -68,10 +139,38 @@ class AppNotificationService {
   static const String _prefDailyReportTimeKey =
       'notif_daily_report_time'; // string "21:00"
 
+  static const String _prefKhataOverdueEnabledKey =
+      'notif_khata_overdue_enabled';
+  static const String _prefKhataOverdueTimeKey = 'notif_khata_overdue_time';
+  static const String _prefKhataOverdueDaysKey = 'notif_khata_overdue_days';
+  static const String _prefCreditLimitEnabledKey =
+      'notif_credit_limit_alert_enabled';
+
+  static const String _prefDriverPayoutEnabledKey =
+      'notif_driver_payout_enabled';
+  static const String _prefDriverPayoutTimeKey = 'notif_driver_payout_time';
+  static const String _prefDriverPayoutDayKey =
+      'notif_driver_payout_day'; // 0 = daily, 1..7 = Mon..Sun
+
+  static const String _prefUnpricedEnabledKey = 'notif_unpriced_items_enabled';
+  static const String _prefUnpricedTimeKey = 'notif_unpriced_items_time';
+
+  static const String _prefOrderPaymentPushEnabledKey =
+      'notif_order_payment_push_enabled';
+
+  static const String _prefBackupEnabledKey = 'notif_backup_reminder_enabled';
+  static const String _prefBackupTimeKey = 'notif_backup_reminder_time';
+  static const String _prefBackupDaysKey = 'notif_backup_reminder_days';
+  static const String _prefLastBackupAtKey = 'last_backup_at';
+  static const String _prefBackupBaselineAtKey = 'backup_reminder_baseline_at';
+
+  static const String _prefCustomRemindersKey = 'notif_custom_reminders';
+
   bool get _isAndroid =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   Future<void> initialize() async {
+    DatabaseHelper.onCreditLimitAlert = checkAndNotifyCreditLimit;
     if (_initialized) return;
 
     try {
@@ -530,6 +629,15 @@ class AppNotificationService {
   /// Exports the complete active notification schedule to a map for cloud sync and native Android scheduler.
   Future<Map<String, dynamic>> exportNotificationSettingsMap() async {
     final prefs = await SharedPreferences.getInstance();
+    var lastBackupAt = prefs.getString(_prefLastBackupAtKey);
+    if (lastBackupAt == null || lastBackupAt.isEmpty) {
+      lastBackupAt = prefs.getString(_prefBackupBaselineAtKey);
+      if (lastBackupAt == null || lastBackupAt.isEmpty) {
+        lastBackupAt = DateTime.now().toIso8601String();
+        await prefs.setString(_prefBackupBaselineAtKey, lastBackupAt);
+      }
+    }
+    final customReminders = await getCustomReminders();
     return {
       'enabled': await isEnabled(),
       'pending_enabled': await isPendingOrdersEnabled(),
@@ -544,6 +652,21 @@ class AppNotificationService {
           prefs.getString(_prefDailyReportTimeKey) ?? '21:00',
       'price_caution_enabled': await isPriceCautionEnabled(),
       'price_caution_days': await getPriceCautionDays(),
+      'khata_overdue_enabled': await isKhataOverdueEnabled(),
+      'khata_overdue_time': _formatTimeOfDay(await getKhataOverdueTime()),
+      'khata_overdue_days': await getKhataOverdueDays(),
+      'credit_limit_alert_enabled': await isCreditLimitAlertEnabled(),
+      'driver_payout_enabled': await isDriverPayoutEnabled(),
+      'driver_payout_time': _formatTimeOfDay(await getDriverPayoutTime()),
+      'driver_payout_day': await getDriverPayoutDay(),
+      'unpriced_items_enabled': await isUnpricedItemsEnabled(),
+      'unpriced_items_time': _formatTimeOfDay(await getUnpricedItemsTime()),
+      'order_payment_push_enabled': await isOrderPaymentPushEnabled(),
+      'backup_reminder_enabled': await isBackupReminderEnabled(),
+      'backup_reminder_time': _formatTimeOfDay(await getBackupReminderTime()),
+      'backup_reminder_days': await getBackupReminderDays(),
+      'last_backup_at': lastBackupAt,
+      'custom_reminders': customReminders.map((e) => e.toMap()).toList(),
     };
   }
 
@@ -592,6 +715,76 @@ class AppNotificationService {
         map['price_caution_days'] is num) {
       await prefs.setInt(
           'price_caution_days', (map['price_caution_days'] as num).toInt());
+    }
+    if (map.containsKey('khata_overdue_enabled')) {
+      await prefs.setBool(
+          _prefKhataOverdueEnabledKey, map['khata_overdue_enabled'] == true);
+    }
+    if (map.containsKey('khata_overdue_time') &&
+        map['khata_overdue_time'] is String) {
+      await prefs.setString(
+          _prefKhataOverdueTimeKey, map['khata_overdue_time'] as String);
+    }
+    if (map.containsKey('khata_overdue_days') &&
+        map['khata_overdue_days'] is num) {
+      await prefs.setInt(
+          _prefKhataOverdueDaysKey, (map['khata_overdue_days'] as num).toInt());
+    }
+    if (map.containsKey('credit_limit_alert_enabled')) {
+      await prefs.setBool(_prefCreditLimitEnabledKey,
+          map['credit_limit_alert_enabled'] == true);
+    }
+    if (map.containsKey('driver_payout_enabled')) {
+      await prefs.setBool(
+          _prefDriverPayoutEnabledKey, map['driver_payout_enabled'] == true);
+    }
+    if (map.containsKey('driver_payout_time') &&
+        map['driver_payout_time'] is String) {
+      await prefs.setString(
+          _prefDriverPayoutTimeKey, map['driver_payout_time'] as String);
+    }
+    if (map.containsKey('driver_payout_day') &&
+        map['driver_payout_day'] is num) {
+      await prefs.setInt(
+          _prefDriverPayoutDayKey, (map['driver_payout_day'] as num).toInt());
+    }
+    if (map.containsKey('unpriced_items_enabled')) {
+      await prefs.setBool(
+          _prefUnpricedEnabledKey, map['unpriced_items_enabled'] == true);
+    }
+    if (map.containsKey('unpriced_items_time') &&
+        map['unpriced_items_time'] is String) {
+      await prefs.setString(
+          _prefUnpricedTimeKey, map['unpriced_items_time'] as String);
+    }
+    if (map.containsKey('order_payment_push_enabled')) {
+      await prefs.setBool(_prefOrderPaymentPushEnabledKey,
+          map['order_payment_push_enabled'] == true);
+    }
+    if (map.containsKey('backup_reminder_enabled')) {
+      await prefs.setBool(
+          _prefBackupEnabledKey, map['backup_reminder_enabled'] == true);
+    }
+    if (map.containsKey('backup_reminder_time') &&
+        map['backup_reminder_time'] is String) {
+      await prefs.setString(
+          _prefBackupTimeKey, map['backup_reminder_time'] as String);
+    }
+    if (map.containsKey('backup_reminder_days') &&
+        map['backup_reminder_days'] is num) {
+      await prefs.setInt(
+          _prefBackupDaysKey, (map['backup_reminder_days'] as num).toInt());
+    }
+    if (map.containsKey('custom_reminders') &&
+        map['custom_reminders'] is List) {
+      final list = (map['custom_reminders'] as List)
+          .whereType<Map<dynamic, dynamic>>()
+          .map((m) => CustomReminderItem.fromMap(m.cast<String, dynamic>()))
+          .toList();
+      await prefs.setString(
+        _prefCustomRemindersKey,
+        jsonEncode(list.map((e) => e.toMap()).toList()),
+      );
     }
     await rescheduleBackgroundNotifications();
     debugPrint(
@@ -846,7 +1039,81 @@ class AppNotificationService {
           ),
         ),
       );
+    } else if (payload == 'khata' || payload == 'khata_overdue') {
+      nav.push(
+        MaterialPageRoute<void>(
+          builder: (_) => KhataBookScreen(
+            customerRepository: custRepo,
+            orderRepository: orderRepo,
+            productRepository: prodRepo,
+            initialFilter:
+                payload == 'khata_overdue' ? 'overdue30' : 'due',
+          ),
+        ),
+      );
+    } else if (payload == 'drivers' || payload == 'driver_payout') {
+      nav.push(
+        MaterialPageRoute<void>(
+          builder: (_) => const DeliveryPartnersScreen(),
+        ),
+      );
+    } else if (payload == 'backup' || payload == 'unpriced_items') {
+      nav.push(
+        MaterialPageRoute<void>(
+          builder: (_) => HistoryScreen(
+            orderRepository: orderRepo,
+            backupService: backupSvc,
+            customerRepository: custRepo,
+            productRepository: prodRepo,
+            initialFilter: payload == 'unpriced_items'
+                ? HistoryFilter.pending
+                : HistoryFilter.all,
+          ),
+        ),
+      );
+    } else if (payload.startsWith('custom_reminder:')) {
+      final reminderId = int.tryParse(payload.split(':').last);
+      if (reminderId != null && nav.context.mounted) {
+        unawaited(_showCustomReminderDialog(nav.context, reminderId));
+      }
     }
+  }
+
+  Future<void> _showCustomReminderDialog(
+      BuildContext context, int reminderId) async {
+    final list = await getCustomReminders();
+    CustomReminderItem? match;
+    for (final item in list) {
+      if (item.id == reminderId) {
+        match = item;
+        break;
+      }
+    }
+    if (match == null || !context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.notifications_active_rounded,
+                color: Color(0xFF0F766E)),
+            const SizedBox(width: 8),
+            Expanded(child: Text(match!.title)),
+          ],
+        ),
+        content: Text(
+          match.note.trim().isNotEmpty
+              ? match.note
+              : 'Scheduled shop reminder at ${_formatTimeOfDay(TimeOfDay(hour: match.hour, minute: match.minute))}.',
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<bool> isEnabled() async {
@@ -1053,6 +1320,229 @@ class AppNotificationService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('price_caution_enabled', enabled);
     await rescheduleBackgroundNotifications();
+  }
+
+  // --- Overdue Khata Follow-up Preferences ---
+  Future<bool> isKhataOverdueEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_prefKhataOverdueEnabledKey) ?? true;
+  }
+
+  Future<void> setKhataOverdueEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_prefKhataOverdueEnabledKey, enabled);
+    await rescheduleBackgroundNotifications();
+  }
+
+  Future<TimeOfDay> getKhataOverdueTime() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_prefKhataOverdueTimeKey);
+    if (raw == null || raw.isEmpty) return const TimeOfDay(hour: 11, minute: 0);
+    return _parseTimeOfDay(raw);
+  }
+
+  Future<void> setKhataOverdueTime(TimeOfDay time) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefKhataOverdueTimeKey, _formatTimeOfDay(time));
+    await rescheduleBackgroundNotifications();
+  }
+
+  Future<int> getKhataOverdueDays() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt(_prefKhataOverdueDaysKey) ?? 30;
+  }
+
+  Future<void> setKhataOverdueDays(int days) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_prefKhataOverdueDaysKey, days);
+    await rescheduleBackgroundNotifications();
+  }
+
+  // --- Credit Limit Alert Preferences ---
+  Future<bool> isCreditLimitAlertEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_prefCreditLimitEnabledKey) ?? true;
+  }
+
+  Future<void> setCreditLimitAlertEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_prefCreditLimitEnabledKey, enabled);
+    await rescheduleBackgroundNotifications();
+  }
+
+  // --- Driver Payout Preferences ---
+  Future<bool> isDriverPayoutEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_prefDriverPayoutEnabledKey) ?? true;
+  }
+
+  Future<void> setDriverPayoutEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_prefDriverPayoutEnabledKey, enabled);
+    await rescheduleBackgroundNotifications();
+  }
+
+  Future<TimeOfDay> getDriverPayoutTime() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_prefDriverPayoutTimeKey);
+    if (raw == null || raw.isEmpty) return const TimeOfDay(hour: 20, minute: 0);
+    return _parseTimeOfDay(raw);
+  }
+
+  Future<void> setDriverPayoutTime(TimeOfDay time) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefDriverPayoutTimeKey, _formatTimeOfDay(time));
+    await rescheduleBackgroundNotifications();
+  }
+
+  Future<int> getDriverPayoutDay() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt(_prefDriverPayoutDayKey) ?? 0;
+  }
+
+  Future<void> setDriverPayoutDay(int weekdayOrZeroForDaily) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(
+        _prefDriverPayoutDayKey, weekdayOrZeroForDaily.clamp(0, 7));
+    await rescheduleBackgroundNotifications();
+  }
+
+  // --- Unpriced Items Reminder Preferences ---
+  Future<bool> isUnpricedItemsEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_prefUnpricedEnabledKey) ?? true;
+  }
+
+  Future<void> setUnpricedItemsEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_prefUnpricedEnabledKey, enabled);
+    await rescheduleBackgroundNotifications();
+  }
+
+  Future<TimeOfDay> getUnpricedItemsTime() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_prefUnpricedTimeKey);
+    if (raw == null || raw.isEmpty) return const TimeOfDay(hour: 18, minute: 30);
+    return _parseTimeOfDay(raw);
+  }
+
+  Future<void> setUnpricedItemsTime(TimeOfDay time) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefUnpricedTimeKey, _formatTimeOfDay(time));
+    await rescheduleBackgroundNotifications();
+  }
+
+  // --- Multi-Device Order Closed & Payment Collected Push ---
+  Future<bool> isOrderPaymentPushEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_prefOrderPaymentPushEnabledKey) ?? true;
+  }
+
+  Future<void> setOrderPaymentPushEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_prefOrderPaymentPushEnabledKey, enabled);
+    await rescheduleBackgroundNotifications();
+  }
+
+  // --- Backup Reminder Preferences ---
+  Future<bool> isBackupReminderEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_prefBackupEnabledKey) ?? true;
+  }
+
+  Future<void> setBackupReminderEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_prefBackupEnabledKey, enabled);
+    await rescheduleBackgroundNotifications();
+  }
+
+  Future<TimeOfDay> getBackupReminderTime() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_prefBackupTimeKey);
+    if (raw == null || raw.isEmpty) return const TimeOfDay(hour: 20, minute: 30);
+    return _parseTimeOfDay(raw);
+  }
+
+  Future<void> setBackupReminderTime(TimeOfDay time) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefBackupTimeKey, _formatTimeOfDay(time));
+    await rescheduleBackgroundNotifications();
+  }
+
+  Future<int> getBackupReminderDays() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt(_prefBackupDaysKey) ?? 7;
+  }
+
+  Future<void> setBackupReminderDays(int days) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_prefBackupDaysKey, days);
+    await rescheduleBackgroundNotifications();
+  }
+
+  // --- Custom Owner Reminders ---
+  Future<List<CustomReminderItem>> getCustomReminders() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_prefCustomRemindersKey);
+    if (raw == null || raw.trim().isEmpty) return [];
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list
+          .whereType<Map<dynamic, dynamic>>()
+          .map((m) => CustomReminderItem.fromMap(m.cast<String, dynamic>()))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> setCustomReminders(List<CustomReminderItem> reminders) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _prefCustomRemindersKey,
+      jsonEncode(reminders.map((e) => e.toMap()).toList()),
+    );
+    await rescheduleBackgroundNotifications();
+  }
+
+  /// Immediate Credit Limit Alert check triggered after closing an order onto Khata or recording manual debit.
+  Future<void> checkAndNotifyCreditLimit({
+    required int customerId,
+    required String customerName,
+    required double balanceDue,
+    required double creditLimit,
+  }) async {
+    try {
+      if (!(await isEnabled()) || !(await isCreditLimitAlertEnabled())) return;
+      if (creditLimit <= 0 || balanceDue < creditLimit * 0.8) return;
+
+      final prefs = await SharedPreferences.getInstance();
+      final now = DateTime.now();
+      final dayPrefix = '${now.year}-${now.month}-${now.day}';
+      final isExceeded = balanceDue > creditLimit;
+      final tier = isExceeded ? 'over' : 'near';
+      final slot = '$dayPrefix-credit-$customerId-$tier';
+      final key = '${_prefLastNotifiedKey}_credit_$customerId';
+      if (prefs.getString(key) == slot) return;
+
+      final title = isExceeded
+          ? '🚨 Credit Limit Exceeded: $customerName'
+          : '⚠️ Near Credit Limit: $customerName';
+      final body = isExceeded
+          ? 'Due ₹${balanceDue.toStringAsFixed(0)} exceeded limit ₹${creditLimit.toStringAsFixed(0)}. Tap to review Khata.'
+          : 'Due ₹${balanceDue.toStringAsFixed(0)} reached ${((balanceDue / creditLimit) * 100).round()}% of limit ₹${creditLimit.toStringAsFixed(0)}.';
+
+      await _showSimpleNotification(
+        id: 1200 + (customerId % 500),
+        title: title,
+        body: body,
+        color: isExceeded ? const Color(0xFFDC2626) : const Color(0xFFD97706),
+        payload: 'khata',
+      );
+      await prefs.setString(key, slot);
+    } catch (e) {
+      debugPrint('[AppNotificationService] Credit limit alert error: $e');
+    }
   }
 
   // --- String Time Converters ---
@@ -1343,9 +1833,258 @@ class AppNotificationService {
           }
         }
       }
+
+      // 6. OVERDUE KHATA / UDHAAR FOLLOW-UP ALERT
+      if (await isKhataOverdueEnabled()) {
+        final target = await getKhataOverdueTime();
+        final slot = '$dayPrefix-khata-overdue';
+        if (force ||
+            (_isTimeNearNow(now, target) &&
+                !(await _isSlotAlreadyNotified(
+                  prefs,
+                  '${_prefLastNotifiedKey}_khata_overdue',
+                  'notif_khata_overdue',
+                  slot,
+                )))) {
+          final daysThreshold = await getKhataOverdueDays();
+          final khataList = await DatabaseHelper.instance.getCustomerKhataList();
+          final overdueRows = khataList.where((row) {
+            final due = (row['balance_due'] as num?)?.toDouble() ?? 0.0;
+            final days = (row['days_overdue'] as num?)?.toInt() ?? 0;
+            return due > 0.01 && days >= daysThreshold;
+          }).toList();
+          if (overdueRows.isNotEmpty) {
+            final totalDue = overdueRows.fold<double>(
+                0.0,
+                (sum, r) =>
+                    sum + ((r['balance_due'] as num?)?.toDouble() ?? 0.0));
+            await _showSimpleNotification(
+              id: 106,
+              title:
+                  '📒 ${overdueRows.length} Overdue Khata Account(s) (>$daysThreshold d)',
+              body:
+                  '₹${totalDue.toStringAsFixed(0)} overdue udhaar pending collection. Tap to open Khata Book.',
+              color: const Color(0xFFB45309),
+              payload: 'khata_overdue',
+            );
+            await prefs.setString('${_prefLastNotifiedKey}_khata_overdue', slot);
+            await _syncDedupeSlot('notif_khata_overdue', slot);
+          }
+        }
+      }
+
+      // 7. CREDIT LIMIT EXCEEDED MORNING CHECK
+      if (force || (now.hour >= 8 && now.hour <= 11)) {
+        if (await isCreditLimitAlertEnabled()) {
+          final slot = '$dayPrefix-credit-limit-summary';
+          if (force ||
+              !(await _isSlotAlreadyNotified(
+                prefs,
+                '${_prefLastNotifiedKey}_credit_summary',
+                'notif_credit_summary',
+                slot,
+              ))) {
+            final khataList =
+                await DatabaseHelper.instance.getCustomerKhataList();
+            final overLimit = khataList
+                .where((r) => r['is_over_limit'] == true)
+                .toList();
+            if (overLimit.isNotEmpty) {
+              await _showSimpleNotification(
+                id: 107,
+                title:
+                    '🚨 ${overLimit.length} Customer(s) Over Credit Limit',
+                body:
+                    'Review Khata credit limits before billing new credit orders.',
+                color: const Color(0xFFDC2626),
+                payload: 'khata',
+              );
+              await prefs.setString(
+                  '${_prefLastNotifiedKey}_credit_summary', slot);
+              await _syncDedupeSlot('notif_credit_summary', slot);
+            }
+          }
+        }
+      }
+
+      // 8. DRIVER PAYOUT / SETTLEMENT REMINDER
+      if (await isDriverPayoutEnabled()) {
+        final payoutDay = await getDriverPayoutDay();
+        final matchesDay = payoutDay == 0 || payoutDay == now.weekday;
+        if (matchesDay) {
+          final target = await getDriverPayoutTime();
+          final slot = '$dayPrefix-driver-payout';
+          if (force ||
+              (_isTimeNearNow(now, target) &&
+                  !(await _isSlotAlreadyNotified(
+                    prefs,
+                    '${_prefLastNotifiedKey}_driver_payout',
+                    'notif_driver_payout',
+                    slot,
+                  )))) {
+            final partners =
+                await DeliveryRepository().getPartnersWithSummary();
+            final payable =
+                partners.where((p) => p.payableBalance > 0.01).toList();
+            if (payable.isNotEmpty) {
+              final totalToPay = payable.fold<double>(
+                  0.0, (sum, p) => sum + p.payableBalance);
+              await _showSimpleNotification(
+                id: 108,
+                title:
+                    '🚚 Driver Khata: ₹${totalToPay.toStringAsFixed(0)} To Pay',
+                body:
+                    '${payable.length} driver(s) have pending delivery settlements. Tap to view Driver Khata.',
+                color: const Color(0xFFEA580C),
+                payload: 'driver_payout',
+              );
+              await prefs.setString(
+                  '${_prefLastNotifiedKey}_driver_payout', slot);
+              await _syncDedupeSlot('notif_driver_payout', slot);
+            }
+          }
+        }
+      }
+
+      // 9. UNPRICED ITEMS REMINDER
+      if (await isUnpricedItemsEnabled()) {
+        final target = await getUnpricedItemsTime();
+        final slot = '$dayPrefix-unpriced-items';
+        if (force ||
+            (_isTimeNearNow(now, target) &&
+                !(await _isSlotAlreadyNotified(
+                  prefs,
+                  '${_prefLastNotifiedKey}_unpriced',
+                  'notif_unpriced',
+                  slot,
+                )))) {
+          final db = await DatabaseHelper.instance.database;
+          final rows = await db.rawQuery('''
+            SELECT COUNT(DISTINCT o.id) AS ord_cnt, COUNT(oi.id) AS item_cnt
+            FROM order_items oi
+            JOIN orders o ON oi.order_id = o.id
+            WHERE o.deleted_at IS NULL
+              AND UPPER(o.status) NOT IN ('COMPLETED', 'CLOSED')
+              AND COALESCE(oi.unit_price, 0) <= 0
+          ''');
+          final ordCnt = (rows.first['ord_cnt'] as num?)?.toInt() ?? 0;
+          final itemCnt = (rows.first['item_cnt'] as num?)?.toInt() ?? 0;
+          if (ordCnt > 0 && itemCnt > 0) {
+            await _showSimpleNotification(
+              id: 109,
+              title: '💰 $itemCnt Unpriced Item(s) in $ordCnt Open Order(s)',
+              body:
+                  'Add rates for unpriced items before closing customer bills.',
+              color: const Color(0xFF0F766E),
+              payload: 'unpriced_items',
+            );
+            await prefs.setString('${_prefLastNotifiedKey}_unpriced', slot);
+            await _syncDedupeSlot('notif_unpriced', slot);
+          }
+        }
+      }
+
+      // 10. BACKUP REMINDER
+      if (await isBackupReminderEnabled()) {
+        final target = await getBackupReminderTime();
+        final slot = '$dayPrefix-backup-reminder';
+        if (force ||
+            (_isTimeNearNow(now, target) &&
+                !(await _isSlotAlreadyNotified(
+                  prefs,
+                  '${_prefLastNotifiedKey}_backup',
+                  'notif_backup',
+                  slot,
+                )))) {
+          final backupDays = await getBackupReminderDays();
+          final rawLast = prefs.getString(_prefLastBackupAtKey) ??
+              prefs.getString(_prefBackupBaselineAtKey);
+          final lastDt = rawLast != null ? DateTime.tryParse(rawLast) : null;
+          final isDue = lastDt == null ||
+              now.difference(lastDt).inDays >= backupDays;
+          if (isDue) {
+            await _showSimpleNotification(
+              id: 110,
+              title: '💾 Shop Database Backup Due',
+              body:
+                  'It has been ${lastDt == null ? backupDays : now.difference(lastDt).inDays}+ day(s) since your last backup. Tap to export a backup.',
+              color: const Color(0xFF4F46E5),
+              payload: 'backup',
+            );
+            await prefs.setString('${_prefLastNotifiedKey}_backup', slot);
+            await _syncDedupeSlot('notif_backup', slot);
+          }
+        }
+      }
+
+      // 11. CUSTOM OWNER REMINDERS
+      final customReminders = await getCustomReminders();
+      for (final rem in customReminders) {
+        if (!rem.enabled) continue;
+        final matchesDay =
+            rem.weekdays.isEmpty || rem.weekdays.contains(now.weekday);
+        if (!matchesDay) continue;
+        final target = TimeOfDay(hour: rem.hour, minute: rem.minute);
+        final slot = '$dayPrefix-custom-${rem.id}';
+        if (force ||
+            (_isTimeNearNow(now, target) &&
+                !(await _isSlotAlreadyNotified(
+                  prefs,
+                  '${_prefLastNotifiedKey}_custom_${rem.id}',
+                  'notif_custom_${rem.id}',
+                  slot,
+                )))) {
+          await _showSimpleNotification(
+            id: 2000 + (rem.id % 10000),
+            title: '🔔 ${rem.title}',
+            body: rem.note.trim().isNotEmpty
+                ? rem.note
+                : 'Scheduled shop reminder.',
+            color: const Color(0xFF0F766E),
+            payload: 'custom_reminder:${rem.id}',
+          );
+          await prefs.setString(
+              '${_prefLastNotifiedKey}_custom_${rem.id}', slot);
+          await _syncDedupeSlot('notif_custom_${rem.id}', slot);
+        }
+      }
     } catch (e) {
       debugPrint('[AppNotificationService] Error checking notifications: $e');
     }
+  }
+
+  bool _isTimeNearNow(DateTime now, TimeOfDay target) {
+    final nowTotal = now.hour * 60 + now.minute;
+    final targetTotal = target.hour * 60 + target.minute;
+    return (nowTotal - targetTotal).abs() <= 15 && nowTotal >= targetTotal - 1;
+  }
+
+  Future<void> _showSimpleNotification({
+    required int id,
+    required String title,
+    required String body,
+    required Color color,
+    required String payload,
+  }) async {
+    final androidDetails = AndroidNotificationDetails(
+      _channelId,
+      _channelName,
+      channelDescription: _channelDesc,
+      importance: Importance.max,
+      priority: Priority.high,
+      color: color,
+      playSound: true,
+      enableVibration: true,
+      visibility: NotificationVisibility.public,
+      styleInformation: const BigTextStyleInformation(''),
+    );
+    await _notificationsPlugin.show(
+      id,
+      title,
+      body,
+      NotificationDetails(android: androidDetails),
+      payload: payload,
+    );
   }
 
   Future<void> _showDailyReportNotification({

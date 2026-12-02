@@ -10,6 +10,7 @@ import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shop/models/order.dart';
 import 'package:shop/services/shop_customization_service.dart';
+import 'package:shop/services/shop_sync_service.dart';
 
 class InvoicePdfService {
   InvoicePdfService._();
@@ -29,6 +30,10 @@ class InvoicePdfService {
     final gstin = shopService.gstin;
     final digitalStamp = shopService.digitalStamp;
     final upiId = shopService.upiId;
+    final liveRateUrl = shopService.isPureOfflineMode
+        ? null
+        : ShopSyncService.instance.liveRateCardUrl;
+    final whatsappChannelUrl = shopService.whatsappChannelUrl;
 
     final order = details.order;
     final items = details.items;
@@ -299,10 +304,43 @@ class InvoicePdfService {
               pw.Divider(color: PdfColors.grey300),
               pw.Row(
                 mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: pw.CrossAxisAlignment.end,
                 children: [
-                  pw.Text('Thank you for your business! - $shopName',
-                      style: const pw.TextStyle(
-                          fontSize: 9, color: PdfColors.grey700)),
+                  pw.Expanded(
+                    child: pw.Row(
+                      crossAxisAlignment: pw.CrossAxisAlignment.center,
+                      children: [
+                        if (liveRateUrl != null && liveRateUrl.isNotEmpty) ...[
+                          pw.BarcodeWidget(
+                            barcode: pw.Barcode.qrCode(),
+                            data: liveRateUrl,
+                            width: 44,
+                            height: 44,
+                          ),
+                          pw.SizedBox(width: 8),
+                        ],
+                        pw.Expanded(
+                          child: pw.Column(
+                            crossAxisAlignment: pw.CrossAxisAlignment.start,
+                            children: [
+                              pw.Text('Thank you for your business! - $shopName',
+                                  style: const pw.TextStyle(
+                                      fontSize: 9, color: PdfColors.grey700)),
+                              if (liveRateUrl != null && liveRateUrl.isNotEmpty)
+                                pw.Text('Live Rates: $liveRateUrl',
+                                    style: const pw.TextStyle(
+                                        fontSize: 7.5, color: PdfColors.teal800)),
+                              if (whatsappChannelUrl.isNotEmpty)
+                                pw.Text('Rate Updates Channel: $whatsappChannelUrl',
+                                    style: const pw.TextStyle(
+                                        fontSize: 7.5, color: PdfColors.green800)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  pw.SizedBox(width: 12),
                   pw.Column(
                     crossAxisAlignment: pw.CrossAxisAlignment.end,
                     children: [
@@ -604,8 +642,123 @@ class InvoicePdfService {
             ),
           ),
         ],
+        if (!ShopCustomizationService.instance.isPureOfflineMode &&
+            ShopSyncService.instance.liveRateCardUrl != null) ...[
+          pw.SizedBox(height: 3),
+          pw.Center(
+            child: pw.Text(
+              'Live Rates: ${ShopSyncService.instance.liveRateCardUrl}',
+              style: const pw.TextStyle(fontSize: 6.5),
+              textAlign: pw.TextAlign.center,
+            ),
+          ),
+        ],
+        if (ShopCustomizationService.instance.whatsappChannelUrl.isNotEmpty) ...[
+          pw.SizedBox(height: 2),
+          pw.Center(
+            child: pw.Text(
+              'Rate Channel: ${ShopCustomizationService.instance.whatsappChannelUrl}',
+              style: const pw.TextStyle(fontSize: 6.5),
+              textAlign: pw.TextAlign.center,
+            ),
+          ),
+        ],
         pw.SizedBox(height: 8),
       ],
+    );
+  }
+
+  /// Generates and opens/prints a full A4 Shop Counter QR Poster for customers to scan Live Rates
+  /// (and optional WhatsApp Channel) at the shop counter.
+  Future<void> printCounterRateQrPoster({
+    required String shopName,
+    required String shopCode,
+    required String rateUrl,
+    String whatsappChannelUrl = '',
+    String shopPhone = '',
+  }) async {
+    final pdf = pw.Document();
+    pdf.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat.a4,
+        build: (context) => pw.Center(
+          child: pw.Container(
+            padding: const pw.EdgeInsets.all(28),
+            decoration: pw.BoxDecoration(
+              border: pw.Border.all(color: PdfColors.teal700, width: 3),
+              borderRadius: pw.BorderRadius.circular(16),
+            ),
+            child: pw.Column(
+              mainAxisSize: pw.MainAxisSize.min,
+              children: [
+                pw.Text(
+                  shopName.toUpperCase(),
+                  style: pw.TextStyle(
+                    fontSize: 24,
+                    fontWeight: pw.FontWeight.bold,
+                    color: PdfColors.teal900,
+                  ),
+                  textAlign: pw.TextAlign.center,
+                ),
+                if (shopPhone.isNotEmpty) ...[
+                  pw.SizedBox(height: 4),
+                  pw.Text('Phone: $shopPhone',
+                      style: const pw.TextStyle(fontSize: 12, color: PdfColors.grey700)),
+                ],
+                pw.SizedBox(height: 18),
+                pw.Text(
+                  'SCAN FOR LIVE PRODUCT RATES',
+                  style: pw.TextStyle(
+                    fontSize: 16,
+                    fontWeight: pw.FontWeight.bold,
+                    color: PdfColors.teal800,
+                  ),
+                ),
+                pw.SizedBox(height: 14),
+                pw.BarcodeWidget(
+                  barcode: pw.Barcode.qrCode(),
+                  data: rateUrl,
+                  width: 210,
+                  height: 210,
+                ),
+                pw.SizedBox(height: 10),
+                pw.Text(rateUrl,
+                    style: const pw.TextStyle(fontSize: 10, color: PdfColors.teal900)),
+                if (whatsappChannelUrl.isNotEmpty) ...[
+                  pw.SizedBox(height: 22),
+                  pw.Divider(color: PdfColors.grey400),
+                  pw.SizedBox(height: 14),
+                  pw.Text(
+                    'JOIN WHATSAPP CHANNEL FOR DAILY RATE UPDATES',
+                    style: pw.TextStyle(
+                      fontSize: 12,
+                      fontWeight: pw.FontWeight.bold,
+                      color: PdfColors.green800,
+                    ),
+                  ),
+                  pw.SizedBox(height: 10),
+                  pw.BarcodeWidget(
+                    barcode: pw.Barcode.qrCode(),
+                    data: whatsappChannelUrl,
+                    width: 130,
+                    height: 130,
+                  ),
+                  pw.SizedBox(height: 6),
+                  pw.Text(whatsappChannelUrl,
+                      style: const pw.TextStyle(fontSize: 9, color: PdfColors.green900)),
+                ],
+                pw.SizedBox(height: 14),
+                pw.Text('Shop Code: $shopCode',
+                    style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey600)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await Printing.layoutPdf(
+      onLayout: (format) async => pdf.save(),
+      name: '${shopName.replaceAll(' ', '_')}_Live_Rate_QR.pdf',
     );
   }
 

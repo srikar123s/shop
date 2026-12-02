@@ -12,6 +12,7 @@ class TopNotificationService {
     String? actionLabel,
     VoidCallback? onAction,
     Duration duration = const Duration(seconds: 3),
+    bool isError = false,
   }) {
     _dismissTimer?.cancel();
     if (_currentEntry != null) {
@@ -33,6 +34,7 @@ class TopNotificationService {
         return _TopNotificationCard(
           message: message,
           actionLabel: actionLabel,
+          isError: isError,
           onAction: () {
             _dismissTimer?.cancel();
             if (_currentEntry == entry) {
@@ -76,12 +78,14 @@ class _TopNotificationCard extends StatefulWidget {
     this.actionLabel,
     this.onAction,
     required this.onClose,
+    this.isError = false,
   });
 
   final String message;
   final String? actionLabel;
   final VoidCallback? onAction;
   final VoidCallback onClose;
+  final bool isError;
 
   @override
   State<_TopNotificationCard> createState() => _TopNotificationCardState();
@@ -138,7 +142,15 @@ class _TopNotificationCardState extends State<_TopNotificationCard>
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             child: Row(
               children: [
-                const Icon(Icons.check_circle_rounded, color: Colors.tealAccent, size: 24),
+                Icon(
+                  widget.isError
+                      ? Icons.error_outline_rounded
+                      : Icons.check_circle_rounded,
+                  color: widget.isError
+                      ? Colors.orangeAccent
+                      : Colors.tealAccent,
+                  size: 24,
+                ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(

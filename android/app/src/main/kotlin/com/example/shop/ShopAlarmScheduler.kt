@@ -70,7 +70,7 @@ object ShopAlarmScheduler {
                 cancelSingleAlarm(context, am, code)
             }
             // Extra safety sweep in case previous run left unmanaged codes
-            for (code in BASE_REQUEST_CODE..(BASE_REQUEST_CODE + 80)) {
+            for (code in BASE_REQUEST_CODE..(BASE_REQUEST_CODE + 160)) {
                 cancelSingleAlarm(context, am, code)
             }
         }
@@ -182,7 +182,7 @@ object ShopAlarmScheduler {
             registeredCodes.add(code.toString())
         }
 
-        // 4. Morning Overdue & Market Price Caution Check (09:00 AM daily)
+        // 4. Morning Overdue, Credit Limit & Market Price Caution Check (09:00 AM daily)
         val morningCode = nextCode++
         scheduleDailySlot(
             context = context,
@@ -193,6 +193,77 @@ object ShopAlarmScheduler {
             slotTag = "morning-checks",
         )
         registeredCodes.add(morningCode.toString())
+
+        // 5. Overdue Khata Follow-up Alarm
+        if (cfg.khataOverdueEnabled) {
+            val code = nextCode++
+            scheduleDailySlot(
+                context = context,
+                requestCode = code,
+                triggerType = "khata_overdue",
+                hour = cfg.khataOverdueTime.hour,
+                minute = cfg.khataOverdueTime.minute,
+                slotTag = "khata-overdue",
+            )
+            registeredCodes.add(code.toString())
+        }
+
+        // 6. Driver Payout / Settlement Alarm
+        if (cfg.driverPayoutEnabled) {
+            val code = nextCode++
+            scheduleDailySlot(
+                context = context,
+                requestCode = code,
+                triggerType = "driver_payout",
+                hour = cfg.driverPayoutTime.hour,
+                minute = cfg.driverPayoutTime.minute,
+                slotTag = "driver-payout",
+            )
+            registeredCodes.add(code.toString())
+        }
+
+        // 7. Unpriced Items Reminder Alarm
+        if (cfg.unpricedItemsEnabled) {
+            val code = nextCode++
+            scheduleDailySlot(
+                context = context,
+                requestCode = code,
+                triggerType = "unpriced_items",
+                hour = cfg.unpricedItemsTime.hour,
+                minute = cfg.unpricedItemsTime.minute,
+                slotTag = "unpriced-items",
+            )
+            registeredCodes.add(code.toString())
+        }
+
+        // 8. Backup Reminder Alarm
+        if (cfg.backupReminderEnabled) {
+            val code = nextCode++
+            scheduleDailySlot(
+                context = context,
+                requestCode = code,
+                triggerType = "backup_reminder",
+                hour = cfg.backupReminderTime.hour,
+                minute = cfg.backupReminderTime.minute,
+                slotTag = "backup-reminder",
+            )
+            registeredCodes.add(code.toString())
+        }
+
+        // 9. Custom Owner Reminders
+        for (rem in cfg.customReminders) {
+            if (!rem.enabled) continue
+            val code = nextCode++
+            scheduleDailySlot(
+                context = context,
+                requestCode = code,
+                triggerType = "custom_reminder",
+                hour = rem.hour,
+                minute = rem.minute,
+                slotTag = "custom_${rem.id}",
+            )
+            registeredCodes.add(code.toString())
+        }
 
         context.getSharedPreferences(PREF_SCHEDULED, Context.MODE_PRIVATE)
             .edit()

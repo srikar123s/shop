@@ -166,6 +166,134 @@ exports.onOrderCreated = functions.firestore
   });
 
 /**
+ * Automatic Multi-Device Order Closed / Billed Push:
+ * Triggers when an order transitions to COMPLETED / CLOSED and pushes a live alert.
+ */
+exports.onOrderClosed = functions.firestore
+  .document('shops/{shopCode}/orders/{orderId}')
+  .onUpdate(async (change, context) => {
+    const before = change.before.data() || {};
+    const after = change.after.data() || {};
+    const prevStatus = String(before.status || '').toUpperCase().trim();
+    const nextStatus = String(after.status || '').toUpperCase().trim();
+    const wasClosed = prevStatus === 'COMPLETED' || prevStatus === 'CLOSED';
+    const isNowClosed = nextStatus === 'COMPLETED' || nextStatus === 'CLOSED';
+    if (wasClosed || !isNowClosed || after.deleted_at) return null;
+
+    const updatedMs = Date.parse(after.updated_at || '');
+    if (Number.isFinite(updatedMs) && Math.abs(Date.now() - updatedMs) > 15 * 60 * 1000) {
+      return null;
+    }
+
+    const rawShopCode = context.params.shopCode || '';
+    const shopSnap = await admin.firestore().collection('shops').doc(rawShopCode).get();
+    const notifSettings = (shopSnap.exists && shopSnap.data()?.notification_settings) || {};
+    if (notifSettings.enabled === false || notifSettings.order_payment_push_enabled === false) {
+      return null;
+    }
+
+    const cleanShopCode = rawShopCode.trim().toLowerCase().replace(/[^a-zA-Z0-9-_.~%]/g, '_');
+    const topic = `shop_${cleanShopCode}_alerts`;
+    const custName = after.customer_name_snapshot || 'Customer';
+    const orderNum = after.order_number || after.id;
+    const formattedOrd = orderNum ? `#ORD-${String(orderNum).padStart(4, '0')}` : 'Order';
+    const estTotal = Math.round(Number(after.estimate_total || 0));
+    const takenBy = after.taken_by || 'Device';
+
+    const message = {
+      topic,
+      notification: {
+        title: `✅ Order Closed: ${formattedOrd}`,
+        body: `${custName} • ₹${estTotal} billed (${takenBy}).`,
+      },
+      data: {
+        screen: 'orders',
+        sender_device_id: String(after.lastUpdatedByDevice || ''),
+        order_number: String(orderNum || ''),
+      },
+      android: {
+        priority: 'high',
+        notification: {
+          channelId: HIGH_PRIORITY_CHANNEL_ID,
+          priority: 'max',
+          defaultSound: true,
+          defaultVibrateTimings: true,
+          visibility: 'public',
+        },
+      },
+    };
+
+    try {
+      const response = await admin.messaging().send(message);
+      console.log(`[FCM] Order closed push sent to "${topic}": ${response}`);
+    } catch (e) {
+      console.error(`[FCM] Order closed push failed for "${topic}":`, e);
+    }
+    return null;
+  });
+
+/**
+ * Automatic Multi-Device Payment Collected Push:
+ * Triggers when a new payment document is synced to Firestore and pushes an instant alert.
+ */
+exports.onPaymentCreated = functions.firestore
+  .document('shops/{shopCode}/payments/{paymentId}')
+  .onCreate(async (snap, context) => {
+    const data = snap.data() || {};
+    if (data.deleted_at) return null;
+
+    const createdMs = Date.parse(data.created_at || '');
+    if (Number.isFinite(createdMs) && Math.abs(Date.now() - createdMs) > 15 * 60 * 1000) {
+      return null;
+    }
+
+    const rawShopCode = context.params.shopCode || '';
+    const shopSnap = await admin.firestore().collection('shops').doc(rawShopCode).get();
+    const notifSettings = (shopSnap.exists && shopSnap.data()?.notification_settings) || {};
+    if (notifSettings.enabled === false || notifSettings.order_payment_push_enabled === false) {
+      return null;
+    }
+
+    const cleanShopCode = rawShopCode.trim().toLowerCase().replace(/[^a-zA-Z0-9-_.~%]/g, '_');
+    const topic = `shop_${cleanShopCode}_alerts`;
+    const amount = Math.round(Number(data.amount || 0));
+    if (amount <= 0) return null;
+
+    const custName = data.customer_name || 'Customer';
+    const mode = String(data.payment_mode || 'Cash').toUpperCase();
+
+    const message = {
+      topic,
+      notification: {
+        title: `💰 Payment Collected: ₹${amount}`,
+        body: `Received via ${mode} from ${custName}.`,
+      },
+      data: {
+        screen: 'khata',
+        sender_device_id: String(data.lastUpdatedByDevice || ''),
+      },
+      android: {
+        priority: 'high',
+        notification: {
+          channelId: HIGH_PRIORITY_CHANNEL_ID,
+          priority: 'max',
+          defaultSound: true,
+          defaultVibrateTimings: true,
+          visibility: 'public',
+        },
+      },
+    };
+
+    try {
+      const response = await admin.messaging().send(message);
+      console.log(`[FCM] Payment collected push sent to "${topic}": ${response}`);
+    } catch (e) {
+      console.error(`[FCM] Payment collected push failed for "${topic}":`, e);
+    }
+    return null;
+  });
+
+/**
  * Scheduled Cron Function: Runs every 30 minutes.
  * Respects each shop's custom `timezone` and `notification_settings` synced in Firestore.
  */

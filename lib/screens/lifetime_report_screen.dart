@@ -8,6 +8,7 @@ import 'package:shop/repositories/delivery_repository.dart';
 import 'package:shop/services/excel_report_service.dart';
 import 'package:shop/services/invoice_pdf_service.dart';
 import 'package:shop/services/shop_customization_service.dart';
+import 'package:shop/services/top_notification_service.dart';
 import 'package:shop/widgets/phone_picker_modal.dart';
 
 part 'lifetime_report_tabs.dart';
@@ -133,11 +134,10 @@ class _LifetimeReportScreenState extends State<LifetimeReportScreen>
       debugPrint('Error loading lifetime business report: $e\n$stack');
       if (!mounted) return;
       setState(() => _loading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Failed to load report: $e'),
-          backgroundColor: Colors.red,
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Failed to load report: $e',
+        isError: true,
       );
     }
   }
@@ -174,8 +174,10 @@ class _LifetimeReportScreenState extends State<LifetimeReportScreen>
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to share PDF: $e')),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message: 'Failed to share PDF: $e',
+          isError: true,
         );
       }
     } finally {
@@ -195,8 +197,10 @@ class _LifetimeReportScreenState extends State<LifetimeReportScreen>
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to export Excel: $e')),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message: 'Failed to export Excel: $e',
+          isError: true,
         );
       }
     } finally {
@@ -254,8 +258,10 @@ class _LifetimeReportScreenState extends State<LifetimeReportScreen>
         _firstCleanPhone(rawPhone) != null;
     if (!hasAnyValid) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Invalid phone number for WhatsApp.')),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message: 'Invalid phone number for WhatsApp.',
+          isError: true,
         );
       }
       return;
@@ -279,8 +285,10 @@ class _LifetimeReportScreenState extends State<LifetimeReportScreen>
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not open WhatsApp: $e')),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message: 'Could not open WhatsApp: $e',
+          isError: true,
         );
       }
     }
@@ -324,8 +332,10 @@ class _LifetimeReportScreenState extends State<LifetimeReportScreen>
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not initiate call: $e')),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message: 'Could not initiate call: $e',
+          isError: true,
         );
       }
     }

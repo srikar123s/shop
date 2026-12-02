@@ -7,6 +7,7 @@ import 'package:shop/models/product.dart';
 import 'package:shop/repositories/product_repository.dart';
 import 'package:shop/services/excel_product_service.dart';
 import 'package:shop/services/shop_sync_service.dart';
+import 'package:shop/services/top_notification_service.dart';
 
 class SimpleProductAdminScreen extends StatefulWidget {
   const SimpleProductAdminScreen({
@@ -171,11 +172,9 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
       await widget.productRepository.deleteProduct(product.id!);
       await _load();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('${product.name} deleted'),
-            backgroundColor: Colors.red.shade700,
-          ),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message: '${product.name} deleted',
         );
       }
     }
@@ -209,11 +208,9 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
       await widget.productRepository.deleteAllProducts();
       await _load();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('All products deleted.'),
-            backgroundColor: Colors.red,
-          ),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message: 'All products deleted.',
         );
       }
     }
@@ -275,11 +272,11 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
 
       if (!ShopSyncService.instance.canManageProducts) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Product catalog editing is locked by shop owner for this device.'),
-            backgroundColor: Colors.red,
-          ),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message:
+              'Product catalog editing is locked by shop owner for this device.',
+          isError: true,
         );
         return;
       }
@@ -290,10 +287,11 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
       if (!mounted) return;
 
       if (products.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('No valid products found in the file. Please check column headers or download the sample template.'),
-          ),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message:
+              'No valid products found in the file. Please check column headers or download the sample template.',
+          isError: true,
         );
         return;
       }
@@ -473,18 +471,18 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
         final count = await widget.productRepository.upsertProductsBatch(selectedProducts);
         await _load();
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Successfully imported $count products!'),
-              backgroundColor: Colors.teal,
-            ),
+          TopNotificationService.showTopNotification(
+            context: context,
+            message: 'Successfully imported $count products!',
           );
         }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error importing file: $e')),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message: 'Error importing file: $e',
+          isError: true,
         );
       }
     }
@@ -688,12 +686,10 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
 
   Future<void> _editProduct({Product? product}) async {
     if (!ShopSyncService.instance.canManageProducts) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-              'Product editing is locked by shop owner for this device.'),
-          backgroundColor: Colors.red,
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Product editing is locked by shop owner for this device.',
+        isError: true,
       );
       return;
     }
@@ -1585,11 +1581,10 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
                         label: const Text('SAVE PRODUCT'),
                         onPressed: () async {
                           if (name.text.trim().isEmpty) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Please enter a product name.'),
-                                backgroundColor: Colors.red,
-                              ),
+                            TopNotificationService.showTopNotification(
+                              context: context,
+                              message: 'Please enter a product name.',
+                              isError: true,
                             );
                             return;
                           }
@@ -1739,11 +1734,9 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
       );
       await _load();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Rate updated to ₹$newPrice for "${product.name}".'),
-            backgroundColor: const Color(0xFF0F766E),
-          ),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message: 'Rate updated to ₹$newPrice for "${product.name}".',
         );
       }
     }
@@ -2045,13 +2038,11 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
                                         .confirmProductPrice(product.id!);
                                     await _load();
                                     if (context.mounted) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                              'Price verified for "${product.name}". Stale alert cleared.'),
-                                          backgroundColor: const Color(0xFF0F766E),
-                                          duration: const Duration(seconds: 2),
-                                        ),
+                                      TopNotificationService.showTopNotification(
+                                        context: context,
+                                        message:
+                                            'Price verified for "${product.name}". Stale alert cleared.',
+                                        duration: const Duration(seconds: 2),
                                       );
                                     }
                                   }

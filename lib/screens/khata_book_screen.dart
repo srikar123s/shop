@@ -14,8 +14,10 @@ import 'package:shop/screens/customer_khata_passbook_screen.dart';
 import 'package:shop/services/excel_customer_service.dart';
 import 'package:shop/services/invoice_pdf_service.dart';
 import 'package:shop/services/shop_customization_service.dart';
+import 'package:shop/services/top_notification_service.dart';
 import 'package:shop/services/voice_search_service.dart';
 import 'package:shop/widgets/customer_import_dialog.dart';
+import 'package:shop/widgets/khata_recent_bills_grid.dart';
 import 'package:shop/widgets/phone_picker_modal.dart';
 
 class KhataBookScreen extends StatefulWidget {
@@ -24,11 +26,13 @@ class KhataBookScreen extends StatefulWidget {
     required this.customerRepository,
     required this.orderRepository,
     required this.productRepository,
+    this.initialFilter = 'due',
   });
 
   final CustomerRepository customerRepository;
   final OrderRepository orderRepository;
   final ProductRepository productRepository;
+  final String initialFilter;
 
   @override
   State<KhataBookScreen> createState() => _KhataBookScreenState();
@@ -79,6 +83,7 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
   @override
   void initState() {
     super.initState();
+    _filter = widget.initialFilter;
     _loadKhata();
   }
 
@@ -187,10 +192,10 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
       if (!mounted) return;
 
       if (parsedList.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('No valid customers found in file. Please ensure shop/customer names are present.'),
-          ),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message:
+              'No valid customers found in file. Please ensure shop/customer names are present.',
         );
         return;
       }
@@ -203,26 +208,26 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Failed to read file: $e'),
-          backgroundColor: Colors.red,
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Failed to read file: $e',
       );
     }
   }
 
   Future<void> _callCustomer(String? rawPhone, {String customerName = 'Customer'}) async {
     if (rawPhone == null || rawPhone.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No phone number recorded for this customer')),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'No phone number recorded for this customer',
       );
       return;
     }
     final numbers = Customer.extractNumbers(rawPhone);
     if (numbers.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No valid phone number found')),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'No valid phone number found',
       );
       return;
     }
@@ -249,8 +254,9 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
       }
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not dial $phoneToCall')),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Could not dial $phoneToCall',
       );
     }
   }
@@ -403,6 +409,10 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
     final customerPhone = item['customer_phone'] as String?;
     final balanceDue = (item['balance_due'] as num?)?.toDouble() ?? 0.0;
 
+    final recentBills = await DatabaseHelper.instance
+        .getCustomerRecentBillsForKhata(customerId, limit: 6);
+    if (!mounted) return;
+
     final amountCtrl = TextEditingController(
       text: balanceDue > 0
           ? (balanceDue % 1 == 0
@@ -507,6 +517,15 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
                           setDState(() => amountCtrl.text = '5000'),
                     ),
                   ],
+                ),
+                KhataRecentBillsGrid(
+                  bills: recentBills,
+                  currentAmountText: amountCtrl.text,
+                  onSelectAmount: (amount) => setDState(() {
+                    amountCtrl.text = amount % 1 == 0
+                        ? amount.toInt().toString()
+                        : amount.toStringAsFixed(2);
+                  }),
                 ),
                 const SizedBox(height: 12),
 
@@ -722,13 +741,10 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
       await _loadKhata();
 
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
+      TopNotificationService.showTopNotification(
+        context: context,
+        message:
             'Received ₹ ${amount.toStringAsFixed(2)} from $customerName via $paymentMode',
-          ),
-          backgroundColor: Colors.teal,
-        ),
       );
 
       if (sendWhatsAppReceipt) {

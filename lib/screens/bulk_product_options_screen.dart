@@ -374,6 +374,48 @@ class _BulkProductOptionsScreenState extends State<BulkProductOptionsScreen> {
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 const SizedBox(height: 12),
+                if (widget.existingItems.isNotEmpty) ...<Widget>[
+                  Builder(
+                    builder: (context) {
+                      final totalExistingQty =
+                          widget.existingItems.fold<double>(
+                        0,
+                        (sum, item) => sum + item.quantity,
+                      );
+                      final qtyStr = totalExistingQty % 1 == 0
+                          ? totalExistingQty.toInt().toString()
+                          : totalExistingQty.toStringAsFixed(1);
+                      final unitStr = widget.existingItems.first.unit;
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.shade50,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.amber.shade300),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.shopping_cart_checkout,
+                                color: Colors.amber.shade800, size: 20),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Already in Cart: $qtyStr $unitStr (${widget.existingItems.length} ${widget.existingItems.length == 1 ? 'entry' : 'entries'}). Adjust quantities below to update.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.amber.shade900,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 if (widget.product.configuration.unitOptions.isNotEmpty) ...[
                   const Text(
                     'Unit',

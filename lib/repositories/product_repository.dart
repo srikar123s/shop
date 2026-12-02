@@ -4,6 +4,69 @@ import 'dart:async';
 import 'package:shop/database/database_helper.dart';
 import 'package:shop/models/product.dart';
 import 'package:shop/services/shop_sync_service.dart';
+import 'package:sqflite/sqflite.dart';
+
+class PriceChangeEntry {
+  const PriceChangeEntry({
+    this.id,
+    required this.productId,
+    required this.productName,
+    required this.category,
+    required this.variantLabel,
+    required this.unit,
+    required this.oldPrice,
+    required this.newPrice,
+    required this.changedAt,
+  });
+
+  final int? id;
+  final int productId;
+  final String productName;
+  final String category;
+  final String variantLabel;
+  final String unit;
+  final double oldPrice;
+  final double newPrice;
+  final DateTime changedAt;
+
+  double get delta => newPrice - oldPrice;
+  bool get isIncrease => newPrice > oldPrice;
+
+  factory PriceChangeEntry.fromMap(Map<String, dynamic> map) {
+    return PriceChangeEntry(
+      id: (map['id'] as num?)?.toInt(),
+      productId: (map['product_id'] as num?)?.toInt() ?? 0,
+      productName: (map['product_name'] as String?) ?? '',
+      category: (map['category'] as String?) ?? '',
+      variantLabel: (map['variant_label'] as String?) ?? 'Standard',
+      unit: (map['unit'] as String?) ?? 'pcs',
+      oldPrice: (map['old_price'] as num?)?.toDouble() ?? 0.0,
+      newPrice: (map['new_price'] as num?)?.toDouble() ?? 0.0,
+      changedAt: DateTime.tryParse(map['changed_at']?.toString() ?? '') ??
+          DateTime.now(),
+    );
+  }
+}
+
+class PastBuyerInfo {
+  const PastBuyerInfo({
+    required this.customerId,
+    required this.customerName,
+    this.phone,
+    this.address,
+    required this.lastBoughtAt,
+    required this.totalQuantity,
+    required this.orderCount,
+  });
+
+  final int customerId;
+  final String customerName;
+  final String? phone;
+  final String? address;
+  final DateTime lastBoughtAt;
+  final double totalQuantity;
+  final int orderCount;
+}
 
 class ProductRepository {
   const ProductRepository(this._databaseHelper);
@@ -118,10 +181,19 @@ class ProductRepository {
       );
       if (affected == 0) {
         await db.insert('products', mapData);
+      } else if (existingRow != null) {
+        await _recordPriceChanges(
+          db,
+          productId: product.id!,
+          previous: existingRow,
+          next: productWithMeta,
+          timestamp: now,
+        );
       }
       unawaited(ShopSyncService.instance.syncProduct(productWithMeta).catchError((e) {
         debugPrint('Error syncing product: $e');
       }));
+      unawaited(ShopSyncService.instance.publishPublicRateCard().catchError((_) => false));
       return product.id!;
     }
 
@@ -137,6 +209,7 @@ class ProductRepository {
     int savedId;
     final nowIso = DateTime.now().toIso8601String();
     if (matchedId != null) {
+      final previousRow = Product.fromMap(exactMatch.first);
       final existingCloudId = exactMatch.first['cloud_id'] as String?;
       final effectiveCloudId = (existingCloudId != null && existingCloudId.isNotEmpty)
           ? existingCloudId
@@ -160,6 +233,13 @@ class ProductRepository {
         where: 'id = ?',
         whereArgs: [matchedId],
       );
+      await _recordPriceChanges(
+        db,
+        productId: matchedId,
+        previous: previousRow,
+        next: product.copyWith(id: matchedId, name: trimmedName),
+        timestamp: DateTime.parse(nowIso),
+      );
       savedId = matchedId;
     } else {
       // 3. Otherwise insert as a new product
@@ -182,6 +262,7 @@ class ProductRepository {
           debugPrint('Error syncing product $savedId: $e');
         });
       }
+      ShopSyncService.instance.publishPublicRateCard().catchError((_) => false);
     }).catchError((e) {
       debugPrint('Error loading product $savedId for sync: $e');
     }));
@@ -206,7 +287,6 @@ class ProductRepository {
 
         final existing = await txn.query(
           'products',
-          columns: ['id', 'cloud_id', 'created_at'],
           where: 'LOWER(TRIM(name)) = ?',
           whereArgs: [lowerName],
           limit: 1,
@@ -214,6 +294,7 @@ class ProductRepository {
 
         final mapData = product.toMap();
         if (existing.isNotEmpty) {
+          final previousRow = Product.fromMap(existing.first);
           final id = (existing.first['id'] as num).toInt();
           final existingCloudId = existing.first['cloud_id'] as String?;
           final cloudId = (existingCloudId != null && existingCloudId.isNotEmpty)
@@ -236,6 +317,13 @@ class ProductRepository {
             },
             where: 'id = ?',
             whereArgs: [id],
+          );
+          await _recordPriceChanges(
+            txn,
+            productId: id,
+            previous: previousRow,
+            next: product.copyWith(id: id, name: trimmedName),
+            timestamp: now,
           );
           savedProducts.add(product.copyWith(
             id: id,
@@ -270,6 +358,7 @@ class ProductRepository {
     unawaited(ShopSyncService.instance.syncProductsBatch(savedProducts).catchError((e) {
       debugPrint('Error batch syncing products: $e');
     }));
+    unawaited(ShopSyncService.instance.publishPublicRateCard().catchError((_) => false));
     return savedProducts.length;
   }
 
@@ -403,6 +492,127 @@ class ProductRepository {
         debugPrint('Error propagating product delete tombstone: $e');
       }));
     }
+    unawaited(ShopSyncService.instance.publishPublicRateCard().catchError((_) => false));
+  }
+
+  static String _normalizeVariantLabel(String rawKey) {
+    final parts = rawKey.split(RegExp(r'__|\s*•\s*'));
+    final cleaned = parts.map((e) => e.trim()).where((e) => e.isNotEmpty).join(' • ');
+    return cleaned.isEmpty ? 'Standard' : cleaned;
+  }
+
+  static Map<String, ({String label, double price})> _extractComparablePrices(Product p) {
+    final map = <String, ({String label, double price})>{};
+    final cfg = p.configuration;
+    if (cfg.variantPrices.isNotEmpty) {
+      cfg.variantPrices.forEach((rawKey, price) {
+        if (price <= 0) return;
+        final label = _normalizeVariantLabel(rawKey);
+        map[label.toLowerCase()] = (label: label, price: price);
+      });
+    }
+    if (map.isEmpty && cfg.basePrice > 0) {
+      map['standard'] = (label: 'Standard', price: cfg.basePrice);
+    }
+    return map;
+  }
+
+  Future<void> _recordPriceChanges(
+    DatabaseExecutor txn, {
+    required int productId,
+    required Product previous,
+    required Product next,
+    required DateTime timestamp,
+  }) async {
+    final prevPrices = _extractComparablePrices(previous);
+    final nextPrices = _extractComparablePrices(next);
+    if (prevPrices.isEmpty || nextPrices.isEmpty) return;
+    final unit = next.configuration.defaultUnit ?? 'pcs';
+    final tsIso = timestamp.toIso8601String();
+
+    for (final entry in nextPrices.entries) {
+      final prev = prevPrices[entry.key];
+      if (prev == null) continue;
+      if ((entry.value.price - prev.price).abs() >= 0.01) {
+        await txn.insert('price_changes', {
+          'product_id': productId,
+          'product_name': next.name.trim(),
+          'category': next.category.trim(),
+          'variant_label': entry.value.label,
+          'unit': unit,
+          'old_price': prev.price,
+          'new_price': entry.value.price,
+          'changed_at': tsIso,
+        });
+      }
+    }
+  }
+
+  /// Returns recent rate changes logged whenever a product price was modified.
+  Future<List<PriceChangeEntry>> getRecentPriceChanges({
+    int days = 7,
+    int limit = 150,
+  }) async {
+    final db = await _databaseHelper.database;
+    final cutoff = DateTime.now().subtract(Duration(days: days)).toIso8601String();
+    final rows = await db.query(
+      'price_changes',
+      where: 'changed_at >= ?',
+      whereArgs: [cutoff],
+      orderBy: 'changed_at DESC',
+      limit: limit,
+    );
+    return rows.map(PriceChangeEntry.fromMap).toList();
+  }
+
+  /// Finds active customers who purchased a product in the last [days] days.
+  Future<List<PastBuyerInfo>> getPastBuyersForProduct({
+    required int productId,
+    String? productName,
+    int days = 90,
+  }) async {
+    final db = await _databaseHelper.database;
+    final cutoff = DateTime.now().subtract(Duration(days: days)).toIso8601String();
+    final cleanName = productName?.trim().toLowerCase() ?? '';
+
+    final rows = await db.rawQuery('''
+      SELECT
+        c.id AS customer_id,
+        c.name AS customer_name,
+        c.phone AS phone,
+        c.address AS address,
+        MAX(o.created_at) AS last_bought_at,
+        COALESCE(SUM(oi.quantity_ordered), 0.0) AS total_qty,
+        COUNT(DISTINCT o.id) AS order_count
+      FROM order_items oi
+      JOIN orders o ON oi.order_id = o.id
+      JOIN customers c ON o.customer_id = c.id
+      WHERE o.deleted_at IS NULL
+        AND COALESCE(c.is_active, 1) = 1
+        AND c.deleted_at IS NULL
+        AND o.created_at >= ?
+        AND (oi.product_id = ? ${cleanName.isNotEmpty ? 'OR LOWER(TRIM(oi.item_name)) = ?' : ''})
+      GROUP BY c.id
+      ORDER BY MAX(o.created_at) DESC
+    ''', <Object?>[
+      cutoff,
+      productId,
+      if (cleanName.isNotEmpty) cleanName,
+    ]);
+
+    return rows.map((r) {
+      return PastBuyerInfo(
+        customerId: (r['customer_id'] as num).toInt(),
+        customerName: (r['customer_name'] as String?) ?? 'Customer',
+        phone: (r['phone'] as String?)?.trim(),
+        address: (r['address'] as String?)?.trim(),
+        lastBoughtAt:
+            DateTime.tryParse(r['last_bought_at']?.toString() ?? '') ??
+                DateTime.now(),
+        totalQuantity: (r['total_qty'] as num?)?.toDouble() ?? 0.0,
+        orderCount: (r['order_count'] as num?)?.toInt() ?? 0,
+      );
+    }).toList();
   }
 
   Future<void> deleteAllProducts() async {

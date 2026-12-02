@@ -8,6 +8,7 @@ import 'package:shop/repositories/customer_repository.dart';
 import 'package:shop/repositories/order_repository.dart';
 import 'package:shop/repositories/product_repository.dart';
 import 'package:shop/services/shop_customization_service.dart';
+import 'package:shop/services/top_notification_service.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -130,12 +131,11 @@ class _ProcurementScreenState extends State<ProcurementScreen> {
       orderId: item.orderId,
     );
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('✅ ${item.itemName} (${_formatQty(item.quantityPending)} ${item.unit}) marked as procured.'),
-        backgroundColor: const Color(0xFF0F766E),
-        duration: const Duration(seconds: 2),
-      ),
+    TopNotificationService.showTopNotification(
+      context: context,
+      message:
+          '✅ ${item.itemName} (${_formatQty(item.quantityPending)} ${item.unit}) marked as procured.',
+      duration: const Duration(seconds: 2),
     );
     await _loadItems();
   }
@@ -167,11 +167,9 @@ class _ProcurementScreenState extends State<ProcurementScreen> {
       await HapticFeedback.heavyImpact();
       await widget.orderRepository.markAllItemsAsProcured();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('🎉 All items marked as procured!'),
-          backgroundColor: Color(0xFF0F766E),
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: '🎉 All items marked as procured!',
       );
       await _loadItems();
     }

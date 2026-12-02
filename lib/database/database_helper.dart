@@ -18,8 +18,16 @@ class DatabaseHelper {
 
   static final DatabaseHelper instance = DatabaseHelper._();
 
+  /// Optional callback invoked when a customer's Khata balance reaches >=80% or exceeds credit_limit.
+  static Future<void> Function({
+    required int customerId,
+    required String customerName,
+    required double balanceDue,
+    required double creditLimit,
+  })? onCreditLimitAlert;
+
   static const String dbName = 'hardware_shop.db';
-  static const int dbVersion = 12;
+  static const int dbVersion = 13;
 
   static final math.Random _secureRandom = math.Random.secure();
 
@@ -509,7 +517,29 @@ class DatabaseHelper {
         await db.execute('ALTER TABLE storage_archives ADD COLUMN gcs_path TEXT');
       } catch (_) {}
     }
+    if (oldVersion < 13) {
+      await _createPriceChangesTable(db);
+    }
     await _createPerformanceIndexes(db);
+  }
+
+  Future<void> _createPriceChangesTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS price_changes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        product_id INTEGER NOT NULL,
+        product_name TEXT NOT NULL,
+        category TEXT NOT NULL,
+        variant_label TEXT NOT NULL,
+        unit TEXT NOT NULL,
+        old_price REAL NOT NULL,
+        new_price REAL NOT NULL,
+        changed_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_price_changes_changed_at ON price_changes(changed_at)',
+    );
   }
 
   Future<void> _createSyncOutboxTable(Database db) async {
@@ -775,6 +805,7 @@ class DatabaseHelper {
     await _createDeliveryTables(db);
     await _createStorageManagementTables(db);
     await _createSyncOutboxTable(db);
+    await _createPriceChangesTable(db);
 
     await db.execute(
       'CREATE INDEX idx_customers_name ON customers(name COLLATE NOCASE)',

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shop/models/product.dart';
 import 'package:shop/repositories/product_repository.dart';
 import 'package:shop/services/shop_customization_service.dart';
+import 'package:shop/services/top_notification_service.dart';
 
 class QuantityShortcutsScreen extends StatefulWidget {
   const QuantityShortcutsScreen({
@@ -326,7 +327,6 @@ class _QuantityShortcutsScreenState extends State<QuantityShortcutsScreen> {
                       onPressed: selectedProductIds.isEmpty
                           ? null
                           : () {
-                              final messenger = ScaffoldMessenger.of(context);
                               Navigator.pop(ctx);
                               _editShortcutsDialog(
                                 title:
@@ -341,21 +341,18 @@ class _QuantityShortcutsScreenState extends State<QuantityShortcutsScreen> {
                                       selectedProductIds.toList(),
                                       newShortcuts,
                                     );
-                                    messenger.showSnackBar(
-                                      SnackBar(
-                                        content: Text(
+                                    if (!mounted) return;
+                                    TopNotificationService.showTopNotification(
+                                      context: context,
+                                      message:
                                           'Custom shortcuts set for ${selectedProductIds.length} product(s)!',
-                                        ),
-                                        backgroundColor:
-                                            const Color(0xFF0F766E),
-                                      ),
                                     );
                                   } catch (e) {
-                                    messenger.showSnackBar(
-                                      SnackBar(
-                                        content: Text('Failed to set shortcuts: $e'),
-                                        backgroundColor: Colors.red,
-                                      ),
+                                    if (!mounted) return;
+                                    TopNotificationService.showTopNotification(
+                                      context: context,
+                                      message: 'Failed to set shortcuts: $e',
+                                      isError: true,
                                     );
                                   }
                                 },
@@ -479,7 +476,6 @@ class _QuantityShortcutsScreenState extends State<QuantityShortcutsScreen> {
                           icon: const Icon(Icons.edit, size: 16),
                           label: const Text('Edit Default Shortcuts (+ chips)'),
                           onPressed: () {
-                            final messenger = ScaffoldMessenger.of(context);
                             _editShortcutsDialog(
                               title: 'Default Shortcuts (All Products)',
                               subtitle: 'Choose which + buttons appear by default for all products.',
@@ -487,18 +483,16 @@ class _QuantityShortcutsScreenState extends State<QuantityShortcutsScreen> {
                               onSave: (newShortcuts) async {
                                 try {
                                   await _customService.setGlobalShortcuts(newShortcuts);
-                                  messenger.showSnackBar(
-                                    const SnackBar(
-                                      content: Text('Default shortcuts updated successfully!'),
-                                      backgroundColor: Color(0xFF0F766E),
-                                    ),
+                                  if (!mounted) return;
+                                  TopNotificationService.showTopNotification(
+                                    message:
+                                        'Default shortcuts updated successfully!',
                                   );
                                 } catch (e) {
-                                  messenger.showSnackBar(
-                                    SnackBar(
-                                      content: Text('Failed to update shortcuts: $e'),
-                                      backgroundColor: Colors.red,
-                                    ),
+                                  if (!mounted) return;
+                                  TopNotificationService.showTopNotification(
+                                    message: 'Failed to update shortcuts: $e',
+                                    isError: true,
                                   );
                                 }
                               },
@@ -604,8 +598,10 @@ class _QuantityShortcutsScreenState extends State<QuantityShortcutsScreen> {
                               await _customService.removeProductShortcuts([productId]);
                             } catch (e) {
                               if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('Failed to remove shortcuts: $e'), backgroundColor: Colors.red),
+                                TopNotificationService.showTopNotification(
+                                  context: context,
+                                  message: 'Failed to remove shortcuts: $e',
+                                  isError: true,
                                 );
                               }
                             }

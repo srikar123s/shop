@@ -6,6 +6,7 @@ import 'package:shop/l10n/app_localizations.dart';
 import 'package:shop/models/delivery_partner.dart';
 import 'package:shop/repositories/delivery_repository.dart';
 import 'package:shop/services/shop_sync_service.dart';
+import 'package:shop/services/top_notification_service.dart';
 import 'package:shop/services/voice_search_service.dart';
 
 class DeliveryPartnerPassbookScreen extends StatefulWidget {
@@ -59,13 +60,11 @@ class _DeliveryPartnerPassbookScreenState
       final supported = await _localAuth.isDeviceSupported();
       if (!supported) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
+        TopNotificationService.showTopNotification(
+          context: context,
+          message:
               'Please enable a Phone Screen Lock (PIN, Pattern, or Fingerprint) in Settings first.',
-            ),
-            backgroundColor: Colors.orange,
-          ),
+          isError: true,
         );
         return;
       }
@@ -88,8 +87,10 @@ class _DeliveryPartnerPassbookScreenState
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not verify screen lock: $e')),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Could not verify screen lock: $e',
+        isError: true,
       );
     }
   }
@@ -953,11 +954,10 @@ class _DeliveryPartnerPassbookScreenState
       canPop: !_isLocked,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && _isLocked && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Locked! Tap Unlock at the top to go back.'),
-              duration: Duration(seconds: 2),
-            ),
+          TopNotificationService.showTopNotification(
+            context: context,
+            message: 'Locked! Tap Unlock at the top to go back.',
+            duration: const Duration(seconds: 2),
           );
         }
       },

@@ -12,6 +12,8 @@ import 'package:shop/repositories/product_repository.dart';
 import 'package:shop/screens/order_receipt_screen.dart';
 import 'package:shop/services/invoice_pdf_service.dart';
 import 'package:shop/services/shop_customization_service.dart';
+import 'package:shop/services/top_notification_service.dart';
+import 'package:shop/widgets/khata_recent_bills_grid.dart';
 import 'package:shop/widgets/phone_picker_modal.dart';
 
 class CustomerKhataPassbookScreen extends StatefulWidget {
@@ -55,13 +57,10 @@ class _CustomerKhataPassbookScreenState
       final supported = await _localAuth.isDeviceSupported();
       if (!supported) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
+        TopNotificationService.showTopNotification(
+          context: context,
+          message:
               'Please enable a Phone Screen Lock (PIN, Pattern, or Fingerprint) in Android Settings first.',
-            ),
-            backgroundColor: Colors.orange,
-          ),
         );
         return;
       }
@@ -70,13 +69,11 @@ class _CustomerKhataPassbookScreenState
     }
     if (!mounted) return;
     setState(() => _isCustomerLocked = true);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
+    TopNotificationService.showTopNotification(
+      context: context,
+      message:
           'Customer View Locked. Tap Unlock and use your phone screen lock to exit.',
-        ),
-        duration: Duration(seconds: 2),
-      ),
+      duration: const Duration(seconds: 2),
     );
   }
 
@@ -94,11 +91,9 @@ class _CustomerKhataPassbookScreenState
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Could not verify screen lock: $e'),
-          backgroundColor: Colors.red,
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Could not verify screen lock: $e',
       );
     }
   }
@@ -137,15 +132,17 @@ class _CustomerKhataPassbookScreenState
   Future<void> _callCustomer() async {
     final rawPhone = widget.customerPhone;
     if (rawPhone == null || rawPhone.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No phone number for this customer')),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'No phone number for this customer',
       );
       return;
     }
     final numbers = Customer.extractNumbers(rawPhone);
     if (numbers.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No valid phone number for this customer')),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'No valid phone number for this customer',
       );
       return;
     }
@@ -172,8 +169,9 @@ class _CustomerKhataPassbookScreenState
       }
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not dial $phoneToCall')),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Could not dial $phoneToCall',
       );
     }
   }
@@ -315,6 +313,10 @@ class _CustomerKhataPassbookScreenState
   }
 
   Future<void> _showReceivePaymentDialog() async {
+    final recentBills = await DatabaseHelper.instance
+        .getCustomerRecentBillsForKhata(widget.customerId, limit: 6);
+    if (!mounted) return;
+
     final amountCtrl = TextEditingController(
       text: _totalDue > 0
           ? (_totalDue % 1 == 0
@@ -419,6 +421,15 @@ class _CustomerKhataPassbookScreenState
                           setDState(() => amountCtrl.text = '5000'),
                     ),
                   ],
+                ),
+                KhataRecentBillsGrid(
+                  bills: recentBills,
+                  currentAmountText: amountCtrl.text,
+                  onSelectAmount: (amount) => setDState(() {
+                    amountCtrl.text = amount % 1 == 0
+                        ? amount.toInt().toString()
+                        : amount.toStringAsFixed(2);
+                  }),
                 ),
                 const SizedBox(height: 12),
 
@@ -643,13 +654,10 @@ class _CustomerKhataPassbookScreenState
       await _loadLedger();
 
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
+      TopNotificationService.showTopNotification(
+        context: context,
+        message:
             'Received ₹ ${amount.toStringAsFixed(2)} from ${widget.customerName} via $paymentMode',
-          ),
-          backgroundColor: Colors.teal,
-        ),
       );
 
       if (sendReceiptOnWhatsApp) {
@@ -753,11 +761,9 @@ class _CustomerKhataPassbookScreenState
 
       await _loadLedger();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Added ₹ $amount to ${widget.customerName} Khata'),
-          backgroundColor: Colors.red.shade800,
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Added ₹ $amount to ${widget.customerName} Khata',
       );
     }
   } finally {
@@ -827,11 +833,9 @@ class _CustomerKhataPassbookScreenState
       final rawText = limitCtrl.text.trim();
       final parsedLimit = rawText.isEmpty ? 0.0 : double.tryParse(rawText);
       if (parsedLimit == null || parsedLimit < 0) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Credit limit cannot be negative.'),
-            backgroundColor: Colors.red,
-          ),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message: 'Credit limit cannot be negative.',
         );
         return;
       }
@@ -842,15 +846,11 @@ class _CustomerKhataPassbookScreenState
       );
       await _loadLedger();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            newLimit > 0
-                ? 'Credit limit updated to ₹ ${newLimit.toStringAsFixed(0)}'
-                : 'Credit limit removed (Unlimited credit)',
-          ),
-          backgroundColor: const Color(0xFF0F766E),
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: newLimit > 0
+            ? 'Credit limit updated to ₹ ${newLimit.toStringAsFixed(0)}'
+            : 'Credit limit removed (Unlimited credit)',
       );
     }
   } finally {
@@ -883,11 +883,10 @@ class _CustomerKhataPassbookScreenState
       canPop: !_isCustomerLocked,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && _isCustomerLocked && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Locked! Tap Unlock at the top to go back.'),
-              duration: Duration(seconds: 2),
-            ),
+          TopNotificationService.showTopNotification(
+            context: context,
+            message: 'Locked! Tap Unlock at the top to go back.',
+            duration: const Duration(seconds: 2),
           );
         }
       },

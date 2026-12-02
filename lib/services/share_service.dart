@@ -8,7 +8,9 @@ import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shop/models/order.dart';
+import 'package:shop/repositories/product_repository.dart';
 import 'package:shop/services/shop_customization_service.dart';
+import 'package:shop/services/shop_sync_service.dart';
 
 class ShareService {
   static Future<void> shareDraftEstimate(DraftOrder draftOrder,
@@ -726,6 +728,14 @@ class ShareService {
     if (breakdown?.note != null && breakdown!.note!.isNotEmpty) {
       buffer.writeln('📝 *Note:* ${breakdown.note}');
     }
+    final liveUrl = ShopSyncService.instance.liveRateCardUrl;
+    final waUrl = ShopCustomizationService.instance.whatsappChannelUrl;
+    if (liveUrl != null && liveUrl.isNotEmpty) {
+      buffer.writeln('🏷️ Live Rates: $liveUrl');
+    }
+    if (waUrl.isNotEmpty) {
+      buffer.writeln('📢 Rate Updates Channel: $waUrl');
+    }
 
     final text = buffer.toString();
     try {
@@ -733,5 +743,225 @@ class ShareService {
     } catch (_) {
       await Clipboard.setData(ClipboardData(text: text));
     }
+  }
+
+  /// Generates a clean Rate Change Poster PNG (or multi-page PNGs) and shares it with a formatted
+  /// WhatsApp summary + Live Rate Card link + WhatsApp Channel link.
+  static Future<void> sharePriceChanges(
+    List<PriceChangeEntry> changes, {
+    String windowLabel = 'Recent',
+  }) async {
+    final custom = ShopCustomizationService.instance;
+    final shopName = custom.shopName;
+    final liveUrl = ShopSyncService.instance.liveRateCardUrl;
+    final waUrl = custom.whatsappChannelUrl;
+
+    final sb = StringBuffer();
+    sb.writeln('📢 *$shopName — Rate Update ($windowLabel)*');
+    sb.writeln('Date: ${DateFormat('dd MMM yyyy').format(DateTime.now())}');
+    sb.writeln('--------------------------------');
+    for (final c in changes.take(35)) {
+      final arrow = c.isIncrease ? '📈 ↑' : '📉 ↓';
+      final variant = (c.variantLabel.isNotEmpty && c.variantLabel != 'Standard')
+          ? ' (${c.variantLabel})'
+          : '';
+      sb.writeln(
+          '• *${c.productName}$variant*: ₹${c.oldPrice.toStringAsFixed(0)} → ₹${c.newPrice.toStringAsFixed(0)} / ${c.unit} $arrow');
+    }
+    if (changes.length > 35) {
+      sb.writeln('...and ${changes.length - 35} more updates.');
+    }
+    sb.writeln('--------------------------------');
+    if (liveUrl != null && liveUrl.isNotEmpty) {
+      sb.writeln('🔗 Check All Live Rates 24/7:\n$liveUrl');
+    }
+    if (waUrl.isNotEmpty) {
+      sb.writeln('📲 Join our WhatsApp Rate Channel:\n$waUrl');
+    }
+    final caption = sb.toString();
+
+    if (changes.isEmpty) {
+      await Share.share(caption);
+      return;
+    }
+
+    try {
+      final files = await _generatePriceChangePosterImages(
+        shopName: shopName,
+        shopPhone: custom.shopPhone,
+        windowLabel: windowLabel,
+        changes: changes,
+        liveUrl: liveUrl,
+      );
+      await Share.shareXFiles(
+        files.map((f) => XFile(f.path)).toList(),
+        text: caption,
+      );
+    } catch (_) {
+      await Share.share(caption);
+    }
+  }
+
+  static Future<List<File>> _generatePriceChangePosterImages({
+    required String shopName,
+    required String shopPhone,
+    required String windowLabel,
+    required List<PriceChangeEntry> changes,
+    String? liveUrl,
+  }) async {
+    final tempDir = await getTemporaryDirectory();
+    const double width = 800;
+    const int itemsPerPage = 16;
+    final int totalPages = (changes.length / itemsPerPage).ceil().clamp(1, 10);
+    final files = <File>[];
+
+    for (var page = 0; page < totalPages; page++) {
+      final start = page * itemsPerPage;
+      final end = (start + itemsPerPage) > changes.length
+          ? changes.length
+          : (start + itemsPerPage);
+      final chunk = changes.sublist(start, end);
+      final isLastPage = page == totalPages - 1;
+
+      double height = 210 + (chunk.length * 64.0) + (isLastPage ? 120.0 : 50.0);
+      if (height < 520) height = 520;
+
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, width, height),
+        Paint()..color = Colors.white,
+      );
+
+      canvas.drawRect(
+        const Rect.fromLTWH(0, 0, width, 118),
+        Paint()..color = const Color(0xFF0F766E),
+      );
+      _drawText(canvas, shopName.toUpperCase(), 36, 24, 24, FontWeight.w800,
+          Colors.white,
+          width: width - 72);
+      final pageTag = totalPages > 1 ? ' (Page ${page + 1}/$totalPages)' : '';
+      _drawText(
+        canvas,
+        'RATE UPDATE • $windowLabel$pageTag',
+        36,
+        60,
+        15,
+        FontWeight.w700,
+        const Color(0xFFCCFBF1),
+        width: width - 72,
+      );
+      _drawText(
+        canvas,
+        '${DateFormat('dd MMM yyyy, hh:mm a').format(DateTime.now())}${shopPhone.isNotEmpty ? ' • Ph: $shopPhone' : ''}',
+        36,
+        86,
+        12.5,
+        FontWeight.normal,
+        const Color(0xFFE2E8F0),
+        width: width - 72,
+      );
+
+      double y = 136;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            Rect.fromLTWH(28, y, width - 56, 36), const Radius.circular(8)),
+        Paint()..color = const Color(0xFFF1F5F9),
+      );
+      _drawText(canvas, 'PRODUCT', 42, y + 10, 12.5, FontWeight.bold,
+          const Color(0xFF475569));
+      _drawText(canvas, 'OLD RATE', 410, y + 10, 12.5, FontWeight.bold,
+          const Color(0xFF475569),
+          width: 130, textAlign: TextAlign.right);
+      _drawText(canvas, 'NEW RATE', 560, y + 10, 12.5, FontWeight.bold,
+          const Color(0xFF475569),
+          width: 185, textAlign: TextAlign.right);
+      y += 46;
+
+      for (final c in chunk) {
+        final variant = (c.variantLabel.isNotEmpty && c.variantLabel != 'Standard')
+            ? c.variantLabel
+            : c.category;
+        _drawText(canvas, c.productName, 42, y + 6, 15.5, FontWeight.w700,
+            const Color(0xFF0F172A),
+            width: 350);
+        _drawText(canvas, '$variant • / ${c.unit}', 42, y + 29, 12,
+            FontWeight.normal, const Color(0xFF64748B),
+            width: 350);
+
+        _drawText(canvas, '₹${c.oldPrice.toStringAsFixed(0)}', 410, y + 14, 14,
+            FontWeight.w600, const Color(0xFF64748B),
+            width: 130, textAlign: TextAlign.right);
+
+        final color =
+            c.isIncrease ? const Color(0xFFB91C1C) : const Color(0xFF047857);
+        final arrow = c.isIncrease ? '▲' : '▼';
+        _drawText(
+          canvas,
+          '₹${c.newPrice.toStringAsFixed(0)} $arrow',
+          560,
+          y + 12,
+          16.5,
+          FontWeight.w800,
+          color,
+          width: 185,
+          textAlign: TextAlign.right,
+        );
+
+        y += 58;
+        canvas.drawLine(
+          Offset(32, y),
+          Offset(width - 32, y),
+          Paint()
+            ..color = const Color(0xFFE2E8F0)
+            ..strokeWidth = 1,
+        );
+        y += 6;
+      }
+
+      if (isLastPage) {
+        y += 12;
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+              Rect.fromLTWH(28, y, width - 56, 74), const Radius.circular(12)),
+          Paint()..color = const Color(0xFFF0FDFA),
+        );
+        _drawText(
+          canvas,
+          liveUrl != null && liveUrl.isNotEmpty
+              ? 'View all live shop rates anytime:'
+              : 'Contact $shopName for bulk orders.',
+          44,
+          y + 14,
+          13.5,
+          FontWeight.w700,
+          const Color(0xFF0F766E),
+          width: width - 88,
+        );
+        if (liveUrl != null && liveUrl.isNotEmpty) {
+          _drawText(
+            canvas,
+            liveUrl,
+            44,
+            y + 38,
+            13,
+            FontWeight.w600,
+            const Color(0xFF115E59),
+            width: width - 88,
+          );
+        }
+      }
+
+      final picture = recorder.endRecording();
+      final img = await picture.toImage(width.toInt(), height.toInt());
+      final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
+      final file = File(
+        '${tempDir.path}/rate_update_${DateTime.now().millisecondsSinceEpoch}_p${page + 1}.png',
+      );
+      await file.writeAsBytes(byteData!.buffer.asUint8List());
+      files.add(file);
+    }
+
+    return files;
   }
 }

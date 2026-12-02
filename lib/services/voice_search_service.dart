@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:shop/services/top_notification_service.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 class VoiceSearchService {
@@ -43,13 +44,11 @@ class VoiceSearchService {
     if (!context.mounted) return null;
 
     if (!available) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
+      TopNotificationService.showTopNotification(
+        context: context,
+        message:
             'Voice recognition not available. Please grant microphone permission.',
-          ),
-          backgroundColor: Colors.orange,
-        ),
+        isError: true,
       );
       return null;
     }

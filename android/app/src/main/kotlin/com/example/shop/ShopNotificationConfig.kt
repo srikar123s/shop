@@ -26,6 +26,16 @@ import kotlin.math.abs
 
 data class ParsedTimeSlot(val hour: Int, val minute: Int)
 
+data class NativeCustomReminder(
+    val id: Int,
+    val title: String,
+    val note: String,
+    val hour: Int,
+    val minute: Int,
+    val weekdays: List<Int>,
+    val enabled: Boolean,
+)
+
 data class NativeNotifConfig(
     val enabled: Boolean = true,
     val pendingEnabled: Boolean = true,
@@ -44,6 +54,20 @@ data class NativeNotifConfig(
     val dailyReportTime: ParsedTimeSlot = ParsedTimeSlot(21, 0),
     val priceCautionEnabled: Boolean = true,
     val priceCautionDays: Int = 30,
+    val khataOverdueEnabled: Boolean = true,
+    val khataOverdueTime: ParsedTimeSlot = ParsedTimeSlot(11, 0),
+    val khataOverdueDays: Int = 30,
+    val creditLimitAlertEnabled: Boolean = true,
+    val driverPayoutEnabled: Boolean = true,
+    val driverPayoutTime: ParsedTimeSlot = ParsedTimeSlot(20, 0),
+    val driverPayoutDay: Int = 0,
+    val unpricedItemsEnabled: Boolean = true,
+    val unpricedItemsTime: ParsedTimeSlot = ParsedTimeSlot(18, 30),
+    val backupReminderEnabled: Boolean = true,
+    val backupReminderTime: ParsedTimeSlot = ParsedTimeSlot(20, 30),
+    val backupReminderDays: Int = 7,
+    val lastBackupAt: String? = null,
+    val customReminders: List<NativeCustomReminder> = emptyList(),
 )
 
 data class ShopDbMetrics(
@@ -55,6 +79,13 @@ data class ShopDbMetrics(
     val totalTodaySales: Double = 0.0,
     val totalTodayCollected: Double = 0.0,
     val stalePriceCount: Int = 0,
+    val overdueKhataCount: Int = 0,
+    val overdueKhataDue: Double = 0.0,
+    val overCreditLimitCount: Int = 0,
+    val driverPayoutCount: Int = 0,
+    val driverPayoutTotal: Double = 0.0,
+    val unpricedOrderCount: Int = 0,
+    val unpricedItemCount: Int = 0,
 )
 
 object ShopNotificationConfig {
@@ -76,6 +107,11 @@ object ShopNotificationConfig {
     const val NOTIF_ID_OVERDUE = 103
     const val NOTIF_ID_STALE = 104
     const val NOTIF_ID_DAILY_REPORT = 105
+    const val NOTIF_ID_KHATA_OVERDUE = 106
+    const val NOTIF_ID_CREDIT_LIMIT = 107
+    const val NOTIF_ID_DRIVER_PAYOUT = 108
+    const val NOTIF_ID_UNPRICED = 109
+    const val NOTIF_ID_BACKUP = 110
     const val NOTIF_ID_TEST = 999
 
     const val EXTRA_PAYLOAD = "notif_payload"
@@ -152,6 +188,16 @@ object ShopNotificationConfig {
                 }
             val reportTime = parseTimeString(obj.optString("daily_report_time", "21:00"))
                 ?: ParsedTimeSlot(21, 0)
+            val khataTime = parseTimeString(obj.optString("khata_overdue_time", "11:00"))
+                ?: ParsedTimeSlot(11, 0)
+            val driverTime = parseTimeString(obj.optString("driver_payout_time", "20:00"))
+                ?: ParsedTimeSlot(20, 0)
+            val unpricedTime = parseTimeString(obj.optString("unpriced_items_time", "18:30"))
+                ?: ParsedTimeSlot(18, 30)
+            val backupTime = parseTimeString(obj.optString("backup_reminder_time", "20:30"))
+                ?: ParsedTimeSlot(20, 30)
+            val lastBackupAt = obj.optString("last_backup_at", "").takeIf { it.isNotBlank() }
+            val customReminders = parseCustomReminders(obj.optJSONArray("custom_reminders"))
 
             NativeNotifConfig(
                 enabled = obj.optBoolean("enabled", true),
@@ -164,11 +210,53 @@ object ShopNotificationConfig {
                 dailyReportTime = reportTime,
                 priceCautionEnabled = obj.optBoolean("price_caution_enabled", true),
                 priceCautionDays = obj.optInt("price_caution_days", 30),
+                khataOverdueEnabled = obj.optBoolean("khata_overdue_enabled", true),
+                khataOverdueTime = khataTime,
+                khataOverdueDays = obj.optInt("khata_overdue_days", 30),
+                creditLimitAlertEnabled = obj.optBoolean("credit_limit_alert_enabled", true),
+                driverPayoutEnabled = obj.optBoolean("driver_payout_enabled", true),
+                driverPayoutTime = driverTime,
+                driverPayoutDay = obj.optInt("driver_payout_day", 0),
+                unpricedItemsEnabled = obj.optBoolean("unpriced_items_enabled", true),
+                unpricedItemsTime = unpricedTime,
+                backupReminderEnabled = obj.optBoolean("backup_reminder_enabled", true),
+                backupReminderTime = backupTime,
+                backupReminderDays = obj.optInt("backup_reminder_days", 7),
+                lastBackupAt = lastBackupAt,
+                customReminders = customReminders,
             )
         } catch (e: Exception) {
             Log.e(TAG, "Error parsing native config JSON: $e")
             NativeNotifConfig()
         }
+    }
+
+    private fun parseCustomReminders(arr: JSONArray?): List<NativeCustomReminder> {
+        if (arr == null) return emptyList()
+        val out = mutableListOf<NativeCustomReminder>()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val daysArr = item.optJSONArray("weekdays")
+            val weekdays = mutableListOf<Int>()
+            if (daysArr != null) {
+                for (j in 0 until daysArr.length()) {
+                    val d = daysArr.optInt(j, 0)
+                    if (d in 1..7) weekdays.add(d)
+                }
+            }
+            out.add(
+                NativeCustomReminder(
+                    id = item.optInt("id", i + 1),
+                    title = item.optString("title", "Shop Reminder"),
+                    note = item.optString("note", ""),
+                    hour = item.optInt("hour", 9).coerceIn(0, 23),
+                    minute = item.optInt("minute", 0).coerceIn(0, 59),
+                    weekdays = weekdays,
+                    enabled = item.optBoolean("enabled", true),
+                ),
+            )
+        }
+        return out
     }
 
     private fun parseTimeArray(arr: JSONArray?): List<ParsedTimeSlot> {
@@ -220,7 +308,8 @@ object ShopNotificationConfig {
         return payload
     }
 
-    fun queryShopMetrics(context: Context, priceCautionDays: Int): ShopDbMetrics {
+    fun queryShopMetrics(context: Context, cfg: NativeNotifConfig): ShopDbMetrics {
+        val priceCautionDays = cfg.priceCautionDays
         val dbFile: File = context.getDatabasePath(DB_NAME)
         if (!dbFile.exists()) {
             return ShopDbMetrics(dbAvailable = false)
@@ -347,6 +436,108 @@ object ShopNotificationConfig {
             } catch (_: Exception) {
             }
 
+            var overdueKhataCount = 0
+            var overdueKhataDue = 0.0
+            var overCreditLimitCount = 0
+            val khataCutoffMillis = System.currentTimeMillis() -
+                (cfg.khataOverdueDays.toLong() * 24L * 60L * 60L * 1000L)
+            try {
+                db.rawQuery(
+                    """
+                    SELECT
+                      c.id,
+                      COALESCE(c.credit_limit, 0.0) AS credit_limit,
+                      (COALESCE(b.total_billed, 0.0) - COALESCE(p.total_paid, 0.0)) AS balance_due,
+                      b.oldest_unpaid_date
+                    FROM customers c
+                    LEFT JOIN (
+                      SELECT
+                        customer_id,
+                        SUM(estimate_total) AS total_billed,
+                        MIN(CASE WHEN estimate_total > (paid_amount + 0.01) AND LOWER(status) IN ('completed', 'closed') THEN created_at ELSE NULL END) AS oldest_unpaid_date
+                      FROM orders
+                      WHERE deleted_at IS NULL
+                        AND (LOWER(status) IN ('completed', 'closed') OR notes LIKE '%khata_debit%')
+                      GROUP BY customer_id
+                    ) b ON c.id = b.customer_id
+                    LEFT JOIN (
+                      SELECT customer_id, SUM(amount) AS total_paid
+                      FROM customer_payments
+                      GROUP BY customer_id
+                    ) p ON c.id = p.customer_id
+                    WHERE (c.is_active = 1 AND c.deleted_at IS NULL)
+                      OR ABS(COALESCE(b.total_billed, 0.0) - COALESCE(p.total_paid, 0.0)) > 0.01
+                    """.trimIndent(),
+                    null,
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val creditLimit = cursor.getDouble(1)
+                        val due = cursor.getDouble(2)
+                        val oldestStr = cursor.getString(3)
+                        if (due > 0.01 && creditLimit > 0.0 && due > creditLimit) {
+                            overCreditLimitCount++
+                        }
+                        if (due > 0.01 && !oldestStr.isNullOrBlank()) {
+                            try {
+                                val parsed = isoFormat.parse(oldestStr.take(19))
+                                if (parsed != null && parsed.time <= khataCutoffMillis) {
+                                    overdueKhataCount++
+                                    overdueKhataDue += due
+                                }
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+
+            var driverPayoutCount = 0
+            var driverPayoutTotal = 0.0
+            try {
+                db.rawQuery(
+                    """
+                    SELECT
+                      dp.id,
+                      (COALESCE(SUM(dt.earned_amount), 0.0) - COALESCE(SUM(dt.paid_amount), 0.0)) AS net_payable
+                    FROM delivery_partners dp
+                    LEFT JOIN delivery_transactions dt ON dt.partner_id = dp.id
+                    WHERE dp.is_active = 1
+                    GROUP BY dp.id
+                    HAVING net_payable > 0.01
+                    """.trimIndent(),
+                    null,
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        driverPayoutCount++
+                        driverPayoutTotal += cursor.getDouble(1)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+
+            var unpricedOrderCount = 0
+            var unpricedItemCount = 0
+            try {
+                db.rawQuery(
+                    """
+                    SELECT COUNT(DISTINCT o.id) AS ord_cnt, COUNT(oi.id) AS item_cnt
+                    FROM order_items oi
+                    JOIN orders o ON oi.order_id = o.id
+                    WHERE o.deleted_at IS NULL
+                      AND UPPER(o.status) NOT IN ('COMPLETED', 'CLOSED')
+                      AND COALESCE(oi.unit_price, 0) <= 0
+                    """.trimIndent(),
+                    null,
+                ).use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        unpricedOrderCount = cursor.getInt(0)
+                        unpricedItemCount = cursor.getInt(1)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+
             ShopDbMetrics(
                 dbAvailable = true,
                 pendingCount = pendingCount,
@@ -356,6 +547,13 @@ object ShopNotificationConfig {
                 totalTodaySales = totalSales,
                 totalTodayCollected = totalCollected,
                 stalePriceCount = stalePriceCount,
+                overdueKhataCount = overdueKhataCount,
+                overdueKhataDue = overdueKhataDue,
+                overCreditLimitCount = overCreditLimitCount,
+                driverPayoutCount = driverPayoutCount,
+                driverPayoutTotal = driverPayoutTotal,
+                unpricedOrderCount = unpricedOrderCount,
+                unpricedItemCount = unpricedItemCount,
             )
         } catch (e: Exception) {
             Log.e(TAG, "Error reading shop SQLite metrics: $e")
@@ -390,7 +588,7 @@ object ShopNotificationConfig {
         try {
             ensureChannels(context)
             val cfg = loadConfig(context)
-            val metrics = queryShopMetrics(context, cfg.priceCautionDays)
+            val metrics = queryShopMetrics(context, cfg)
 
             if (triggerType == "test") {
                 val dbSummary = if (metrics.dbAvailable) {
@@ -564,6 +762,180 @@ object ShopNotificationConfig {
                     markDedupeSlot(context, "notif_price_caution", cautionSlot)
                 }
             }
+
+            // 5. Overdue Khata / Udhaar Follow-up
+            if (cfg.khataOverdueEnabled && metrics.overdueKhataCount > 0) {
+                val shouldCheckKhata = when (triggerType) {
+                    "khata_overdue" -> true
+                    "periodic_watchdog" -> isTimeNear(
+                        nowHour = nowHour,
+                        nowMinute = nowMinute,
+                        targetHour = cfg.khataOverdueTime.hour,
+                        targetMinute = cfg.khataOverdueTime.minute,
+                        windowMinutes = 20,
+                    )
+                    else -> false
+                }
+                if (shouldCheckKhata) {
+                    val slot = "$dayPrefix-khata-overdue"
+                    if (!isDedupeSlotAlreadyNotified(context, "notif_khata_overdue", slot)) {
+                        val dueRounded = metrics.overdueKhataDue.toLong()
+                        showNativeNotification(
+                            context = context,
+                            id = NOTIF_ID_KHATA_OVERDUE,
+                            title = "📒 ${metrics.overdueKhataCount} Overdue Khata Account(s) (>${cfg.khataOverdueDays} d)",
+                            body = "₹$dueRounded overdue udhaar pending collection. Tap to open Khata Book.",
+                            colorHex = "#B45309",
+                            payload = "khata_overdue",
+                        )
+                        markDedupeSlot(context, "notif_khata_overdue", slot)
+                    }
+                }
+            }
+
+            // 6. Credit Limit Exceeded Summary (morning check)
+            if (cfg.creditLimitAlertEnabled && metrics.overCreditLimitCount > 0 &&
+                (triggerType == "morning_checks" || (triggerType == "periodic_watchdog" && nowHour in 8..11))
+            ) {
+                val slot = "$dayPrefix-credit-limit-summary"
+                if (!isDedupeSlotAlreadyNotified(context, "notif_credit_summary", slot)) {
+                    showNativeNotification(
+                        context = context,
+                        id = NOTIF_ID_CREDIT_LIMIT,
+                        title = "🚨 ${metrics.overCreditLimitCount} Customer(s) Over Credit Limit",
+                        body = "Review Khata credit limits before billing new credit orders.",
+                        colorHex = "#DC2626",
+                        payload = "khata",
+                    )
+                    markDedupeSlot(context, "notif_credit_summary", slot)
+                }
+            }
+
+            // 7. Driver Payout / Settlement Reminder
+            val todayIsoWeekday = calendarDayToIsoWeekday(nowCal.get(Calendar.DAY_OF_WEEK))
+            if (cfg.driverPayoutEnabled && metrics.driverPayoutCount > 0 &&
+                (cfg.driverPayoutDay == 0 || cfg.driverPayoutDay == todayIsoWeekday)
+            ) {
+                val shouldCheckDriver = when (triggerType) {
+                    "driver_payout" -> true
+                    "periodic_watchdog" -> isTimeNear(
+                        nowHour = nowHour,
+                        nowMinute = nowMinute,
+                        targetHour = cfg.driverPayoutTime.hour,
+                        targetMinute = cfg.driverPayoutTime.minute,
+                        windowMinutes = 20,
+                    )
+                    else -> false
+                }
+                if (shouldCheckDriver) {
+                    val slot = "$dayPrefix-driver-payout"
+                    if (!isDedupeSlotAlreadyNotified(context, "notif_driver_payout", slot)) {
+                        val payRounded = metrics.driverPayoutTotal.toLong()
+                        showNativeNotification(
+                            context = context,
+                            id = NOTIF_ID_DRIVER_PAYOUT,
+                            title = "🚚 Driver Khata: ₹$payRounded To Pay",
+                            body = "${metrics.driverPayoutCount} driver(s) have pending delivery settlements. Tap to view Driver Khata.",
+                            colorHex = "#EA580C",
+                            payload = "driver_payout",
+                        )
+                        markDedupeSlot(context, "notif_driver_payout", slot)
+                    }
+                }
+            }
+
+            // 8. Unpriced Items Reminder
+            if (cfg.unpricedItemsEnabled && metrics.unpricedOrderCount > 0 && metrics.unpricedItemCount > 0) {
+                val shouldCheckUnpriced = when (triggerType) {
+                    "unpriced_items" -> true
+                    "periodic_watchdog" -> isTimeNear(
+                        nowHour = nowHour,
+                        nowMinute = nowMinute,
+                        targetHour = cfg.unpricedItemsTime.hour,
+                        targetMinute = cfg.unpricedItemsTime.minute,
+                        windowMinutes = 20,
+                    )
+                    else -> false
+                }
+                if (shouldCheckUnpriced) {
+                    val slot = "$dayPrefix-unpriced-items"
+                    if (!isDedupeSlotAlreadyNotified(context, "notif_unpriced", slot)) {
+                        showNativeNotification(
+                            context = context,
+                            id = NOTIF_ID_UNPRICED,
+                            title = "💰 ${metrics.unpricedItemCount} Unpriced Item(s) in ${metrics.unpricedOrderCount} Open Order(s)",
+                            body = "Add rates for unpriced items before closing customer bills.",
+                            colorHex = "#0F766E",
+                            payload = "unpriced_items",
+                        )
+                        markDedupeSlot(context, "notif_unpriced", slot)
+                    }
+                }
+            }
+
+            // 9. Backup Reminder
+            if (cfg.backupReminderEnabled) {
+                val shouldCheckBackup = when (triggerType) {
+                    "backup_reminder" -> true
+                    "periodic_watchdog" -> isTimeNear(
+                        nowHour = nowHour,
+                        nowMinute = nowMinute,
+                        targetHour = cfg.backupReminderTime.hour,
+                        targetMinute = cfg.backupReminderTime.minute,
+                        windowMinutes = 20,
+                    )
+                    else -> false
+                }
+                if (shouldCheckBackup) {
+                    val slot = "$dayPrefix-backup-reminder"
+                    if (!isDedupeSlotAlreadyNotified(context, "notif_backup", slot)) {
+                        val daysSince = daysSinceIsoTimestamp(cfg.lastBackupAt)
+                        val isDue = daysSince == null || daysSince >= cfg.backupReminderDays
+                        if (isDue) {
+                            val shownDays = daysSince ?: cfg.backupReminderDays
+                            showNativeNotification(
+                                context = context,
+                                id = NOTIF_ID_BACKUP,
+                                title = "💾 Shop Database Backup Due",
+                                body = "It has been $shownDays+ day(s) since your last backup. Tap to export a backup.",
+                                colorHex = "#4F46E5",
+                                payload = "backup",
+                            )
+                            markDedupeSlot(context, "notif_backup", slot)
+                        }
+                    }
+                }
+            }
+
+            // 10. Custom Owner Reminders
+            for (rem in cfg.customReminders) {
+                if (!rem.enabled) continue
+                val matchesDay = rem.weekdays.isEmpty() || rem.weekdays.contains(todayIsoWeekday)
+                if (!matchesDay) continue
+                val matchesTrigger = when (triggerType) {
+                    "custom_reminder" -> slotTag == "custom_${rem.id}" ||
+                        isTimeNear(nowHour, nowMinute, rem.hour, rem.minute, 20)
+                    "periodic_watchdog" -> isTimeNear(nowHour, nowMinute, rem.hour, rem.minute, 20)
+                    else -> false
+                }
+                if (matchesTrigger) {
+                    val slot = "$dayPrefix-custom-${rem.id}"
+                    val dedupeKey = "notif_custom_${rem.id}"
+                    if (!isDedupeSlotAlreadyNotified(context, dedupeKey, slot)) {
+                        val notifId = 2000 + (rem.id % 10000)
+                        val body = if (rem.note.isNotBlank()) rem.note else "Scheduled shop reminder."
+                        showNativeNotification(
+                            context = context,
+                            id = notifId,
+                            title = "🔔 ${rem.title}",
+                            body = body,
+                            colorHex = "#0F766E",
+                            payload = "custom_reminder:${rem.id}",
+                        )
+                        markDedupeSlot(context, dedupeKey, slot)
+                    }
+                }
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Error in evaluateAndNotify ($triggerType): $e")
         } finally {
@@ -573,6 +945,31 @@ object ShopNotificationConfig {
                 }
             } catch (_: Exception) {
             }
+        }
+    }
+
+    private fun calendarDayToIsoWeekday(calDay: Int): Int {
+        return when (calDay) {
+            Calendar.MONDAY -> 1
+            Calendar.TUESDAY -> 2
+            Calendar.WEDNESDAY -> 3
+            Calendar.THURSDAY -> 4
+            Calendar.FRIDAY -> 5
+            Calendar.SATURDAY -> 6
+            Calendar.SUNDAY -> 7
+            else -> 1
+        }
+    }
+
+    private fun daysSinceIsoTimestamp(iso: String?): Int? {
+        if (iso.isNullOrBlank()) return null
+        return try {
+            val clean = iso.take(19)
+            val parsed = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).parse(clean) ?: return null
+            val diff = System.currentTimeMillis() - parsed.time
+            (diff / (24L * 60L * 60L * 1000L)).toInt().coerceAtLeast(0)
+        } catch (_: Exception) {
+            null
         }
     }
 

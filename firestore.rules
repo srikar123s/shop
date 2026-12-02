@@ -100,6 +100,16 @@ service cloud.firestore {
       allow delete: if isShopOwner(shopCode);
     }
 
+    // Public read-only live rate card (active product prices & recent changes only; zero customer/order PII)
+    match /public_rate_cards/{shopCode} {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if staffHasPermission(shopCode, 'canManageProducts')
+        && request.resource.data.shopCode == shopCode
+        && isNonEmptyText(request.resource.data.get('shopName', ''), 120);
+      allow delete: if isShopOwner(shopCode);
+    }
+
     // Root shops collection
     match /shops/{shopCode} {
       // Only approved members or the shop owner can read full shop details (phone, UPI, GSTIN, address)

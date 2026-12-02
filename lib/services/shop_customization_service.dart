@@ -18,6 +18,7 @@ class ShopCustomizationService extends ChangeNotifier {
   static const String _prefKeyShopAddress = 'custom_shop_address';
   static const String _prefKeyGstin = 'custom_shop_gstin';
   static const String _prefKeyDigitalStamp = 'custom_shop_digital_stamp';
+  static const String _prefKeyWhatsappChannel = 'custom_shop_whatsapp_channel';
 
   String _shopName = const bool.fromEnvironment('STANDALONE_LOCAL', defaultValue: false)
       ? 'Shop Retail'
@@ -28,6 +29,7 @@ class ShopCustomizationService extends ChangeNotifier {
   String _shopAddress = '';
   String _gstin = '';
   String _digitalStamp = '';
+  String _whatsappChannelUrl = '';
   List<double> _globalShortcuts =
       const bool.fromEnvironment('STANDALONE_LOCAL', defaultValue: false)
           ? <double>[1.0, 2.0, 5.0, 10.0]
@@ -103,6 +105,7 @@ class ShopCustomizationService extends ChangeNotifier {
       _shopAddress = prefs.getString(_prefKeyShopAddress) ?? '';
       _gstin = prefs.getString(_prefKeyGstin) ?? '';
       _digitalStamp = prefs.getString(_prefKeyDigitalStamp) ?? '';
+      _whatsappChannelUrl = prefs.getString(_prefKeyWhatsappChannel) ?? '';
       _isInitialized = true;
       notifyListeners();
     } catch (e) {
@@ -191,6 +194,18 @@ class ShopCustomizationService extends ChangeNotifier {
   String get digitalStamp {
     if (_digitalStamp.isNotEmpty) return _digitalStamp;
     return ShopSyncService.instance.currentShop?.digitalStamp ?? '';
+  }
+
+  String get whatsappChannelUrl => _whatsappChannelUrl;
+
+  Future<void> setWhatsappChannelUrl(String val) async {
+    _whatsappChannelUrl = val.trim();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefKeyWhatsappChannel, _whatsappChannelUrl);
+    if (!isPureOfflineMode && ShopSyncService.instance.hasShop) {
+      unawaited(ShopSyncService.instance.publishPublicRateCard().catchError((_) => false));
+    }
+    notifyListeners();
   }
 
   Future<void> setUpiId(String val) async {

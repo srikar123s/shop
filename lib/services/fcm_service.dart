@@ -295,6 +295,14 @@ class FCMService {
       AppNotificationService.instance.handlePayload('procurement');
     } else if (screen == 'stale_prices') {
       AppNotificationService.instance.handlePayload('stale_prices');
+    } else if (screen == 'khata' ||
+        screen == 'khata_overdue' ||
+        screen == 'drivers' ||
+        screen == 'driver_payout' ||
+        screen == 'backup' ||
+        screen == 'unpriced_items' ||
+        screen.startsWith('custom_reminder:')) {
+      AppNotificationService.instance.handlePayload(screen);
     }
   }
 

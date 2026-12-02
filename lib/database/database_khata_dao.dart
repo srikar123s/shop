@@ -532,7 +532,93 @@ extension DatabaseKhataDao on DatabaseHelper {
     unawaited(ShopSyncService.instance.syncOrder(newOrderId).catchError((e) {
       debugPrint('Error syncing order in recordManualKhataDebit: $e');
     }));
+    unawaited(checkAndEmitCreditLimitAlert(customerId).catchError((_) {}));
     return newOrderId;
+  }
+
+  Future<void> checkAndEmitCreditLimitAlert(int customerId) async {
+    final cb = DatabaseHelper.onCreditLimitAlert;
+    if (cb == null) return;
+    final status = await getCustomerCreditStatus(customerId);
+    final limit = (status['credit_limit'] as num?)?.toDouble() ?? 0.0;
+    final due = (status['balance_due'] as num?)?.toDouble() ?? 0.0;
+    if (limit <= 0 || due < limit * 0.8) return;
+    final db = await database;
+    final rows = await db.query(
+      'customers',
+      columns: ['name'],
+      where: 'id = ?',
+      whereArgs: [customerId],
+      limit: 1,
+    );
+    final name = rows.isNotEmpty
+        ? (rows.first['name'] as String? ?? 'Customer')
+        : 'Customer';
+    await cb(
+      customerId: customerId,
+      customerName: name,
+      balanceDue: due,
+      creditLimit: limit,
+    );
+  }
+
+  /// Returns up to [limit] latest bills for [customerId] (unpaid bills prioritized first)
+  /// so the Khata Receive Payment dialog can show 1-tap bill amount shortcuts.
+  Future<List<Map<String, dynamic>>> getCustomerRecentBillsForKhata(
+    int customerId, {
+    int limit = 6,
+  }) async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT
+        id,
+        order_number,
+        estimate_total,
+        paid_amount,
+        created_at
+      FROM orders
+      WHERE customer_id = ?
+        AND deleted_at IS NULL
+        AND (LOWER(status) IN ('completed', 'closed') OR notes LIKE '%khata_debit%')
+        AND estimate_total > 0.01
+      ORDER BY
+        CASE WHEN (estimate_total - paid_amount) > 0.01 THEN 0 ELSE 1 END ASC,
+        created_at DESC
+      LIMIT ?
+    ''', [customerId, limit]);
+
+    return rows.map((r) {
+      final id = (r['id'] as num).toInt();
+      final orderNum = (r['order_number'] as num?)?.toInt();
+      final displayNum = (orderNum != null && orderNum > 0) ? orderNum : id;
+      final total = (r['estimate_total'] as num?)?.toDouble() ?? 0.0;
+      final paid = (r['paid_amount'] as num?)?.toDouble() ?? 0.0;
+      final remaining = total - paid;
+      final isUnpaid = remaining > 0.01;
+      return <String, dynamic>{
+        'id': id,
+        'label': '#${displayNum.toString().padLeft(4, '0')}',
+        'amount': isUnpaid ? remaining : total,
+        'is_unpaid': isUnpaid,
+      };
+    }).toList();
+  }
+
+  Future<void> checkAndEmitCreditLimitAlertForOrder(int orderId) async {
+    if (DatabaseHelper.onCreditLimitAlert == null) return;
+    final db = await database;
+    final rows = await db.query(
+      'orders',
+      columns: ['customer_id'],
+      where: 'id = ?',
+      whereArgs: [orderId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final cid = (rows.first['customer_id'] as num?)?.toInt();
+    if (cid != null) {
+      await checkAndEmitCreditLimitAlert(cid);
+    }
   }
 
   /// Calculates aggregated Khata metrics for the business dashboard.

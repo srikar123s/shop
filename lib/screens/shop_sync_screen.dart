@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shop/l10n/app_localizations.dart';
 import 'package:shop/models/shop_profile.dart';
 import 'package:shop/services/shop_sync_service.dart';
+import 'package:shop/services/top_notification_service.dart';
 
 class ShopSyncScreen extends StatefulWidget {
   const ShopSyncScreen({super.key});
@@ -79,18 +80,19 @@ class _ShopSyncScreenState extends State<ShopSyncScreen> {
           _activeView = 0;
           _isLoading = false;
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Shop created successfully! Code: ${_syncService.currentShop?.shopCode}'),
-            backgroundColor: const Color(0xFF0F766E),
-          ),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message:
+              'Shop created successfully! Code: ${_syncService.currentShop?.shopCode}',
         );
       }
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error creating shop: $e'), backgroundColor: Colors.red),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message: 'Error creating shop: $e',
+          isError: true,
         );
       }
     }
@@ -108,26 +110,26 @@ class _ShopSyncScreenState extends State<ShopSyncScreen> {
         setState(() => _isLoading = false);
         if (success) {
           setState(() => _activeView = 0);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Successfully joined ${_syncService.currentShop?.shopName}! All data synced.'),
-              backgroundColor: const Color(0xFF0F766E),
-            ),
+          TopNotificationService.showTopNotification(
+            context: context,
+            message:
+                'Successfully joined ${_syncService.currentShop?.shopName}! All data synced.',
           );
         } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(_syncService.statusMessage),
-              backgroundColor: Colors.red.shade700,
-            ),
+          TopNotificationService.showTopNotification(
+            context: context,
+            message: _syncService.statusMessage,
+            isError: true,
           );
         }
       }
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error joining shop: $e'), backgroundColor: Colors.red),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message: 'Error joining shop: $e',
+          isError: true,
         );
       }
     }
@@ -139,11 +141,10 @@ class _ShopSyncScreenState extends State<ShopSyncScreen> {
       await _syncService.uploadLocalDataToCloud();
       await _syncService.downloadCloudDataToLocal();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('All products, orders, and customer data are fully synced!'),
-            backgroundColor: Color(0xFF0F766E),
-          ),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message:
+              'All products, orders, and customer data are fully synced!',
         );
       }
     } catch (e) {
@@ -151,12 +152,11 @@ class _ShopSyncScreenState extends State<ShopSyncScreen> {
         final errText = e.toString().contains('permission-denied')
             ? 'Firebase Rules Error: Please ensure you are logged in and your device is approved in Firestore.'
             : 'Sync failed: $e';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(errText),
-            backgroundColor: Colors.red.shade800,
-            duration: const Duration(seconds: 6),
-          ),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message: errText,
+          duration: const Duration(seconds: 6),
+          isError: true,
         );
       }
     } finally {
@@ -190,8 +190,9 @@ class _ShopSyncScreenState extends State<ShopSyncScreen> {
       await _syncService.leaveShop();
       if (mounted) {
         setState(() => _activeView = 0);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Disconnected from shop cloud')),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message: 'Disconnected from shop cloud',
         );
       }
     }
@@ -571,8 +572,9 @@ class _ShopSyncScreenState extends State<ShopSyncScreen> {
                       tooltip: 'Copy Code',
                       onPressed: () {
                         Clipboard.setData(ClipboardData(text: shop.shopCode));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Shop code copied to clipboard!')),
+                        TopNotificationService.showTopNotification(
+                          context: context,
+                          message: 'Shop code copied to clipboard!',
                         );
                       },
                     ),
@@ -766,11 +768,9 @@ class _ShopSyncScreenState extends State<ShopSyncScreen> {
                                       .linkOwnerRecoveryCredential(credential);
                                   if (ctx.mounted) Navigator.pop(ctx);
                                   if (mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text('Recovery phone linked!'),
-                                        backgroundColor: Color(0xFF0F766E),
-                                      ),
+                                    TopNotificationService.showTopNotification(
+                                      context: context,
+                                      message: 'Recovery phone linked!',
                                     );
                                   }
                                 } catch (e) {
@@ -844,11 +844,9 @@ class _ShopSyncScreenState extends State<ShopSyncScreen> {
                             await _syncService.linkOwnerRecoveryCredential(cred);
                             if (ctx.mounted) Navigator.pop(ctx);
                             if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Recovery phone linked!'),
-                                  backgroundColor: Color(0xFF0F766E),
-                                ),
+                              TopNotificationService.showTopNotification(
+                                context: context,
+                                message: 'Recovery phone linked!',
                               );
                             }
                           } catch (e) {
@@ -1022,11 +1020,9 @@ class _ShopSyncScreenState extends State<ShopSyncScreen> {
                     newName: newName,
                   );
                   if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('Device name updated to "$newName"'),
-                        backgroundColor: const Color(0xFF0F766E),
-                      ),
+                    TopNotificationService.showTopNotification(
+                      context: context,
+                      message: 'Device name updated to "$newName"',
                     );
                   }
                 }
@@ -1385,12 +1381,10 @@ class _ShopSyncScreenState extends State<ShopSyncScreen> {
                   onPressed: () async {
                     await _syncService.approveStaffDevice(device.deviceId);
                     if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                              'Accepted ${device.staffName}! Device is now synced.'),
-                          backgroundColor: const Color(0xFF0F766E),
-                        ),
+                      TopNotificationService.showTopNotification(
+                        context: context,
+                        message:
+                            'Accepted ${device.staffName}! Device is now synced.',
                       );
                     }
                   },
@@ -1410,12 +1404,11 @@ class _ShopSyncScreenState extends State<ShopSyncScreen> {
                   onPressed: () async {
                     await _syncService.rejectStaffDevice(device.deviceId);
                     if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                              'Declined join request from ${device.staffName}.'),
-                          backgroundColor: Colors.red.shade700,
-                        ),
+                      TopNotificationService.showTopNotification(
+                        context: context,
+                        message:
+                            'Declined join request from ${device.staffName}.',
+                        isError: true,
                       );
                     }
                   },
@@ -1645,10 +1638,9 @@ class _ShopSyncScreenState extends State<ShopSyncScreen> {
                   if (confirm == true) {
                     await _syncService.revokeStaffDevice(device.deviceId);
                     if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                            content: Text(
-                                'Revoked access for ${device.staffName}')),
+                      TopNotificationService.showTopNotification(
+                        context: context,
+                        message: 'Revoked access for ${device.staffName}',
                       );
                     }
                   }

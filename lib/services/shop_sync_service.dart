@@ -992,6 +992,7 @@ class ShopSyncService extends ChangeNotifier {
           }
           await productBatch.commit();
         }
+        await publishPublicRateCard();
       }
 
       // 2. Customers (chunked into batches of 400; UUID key)

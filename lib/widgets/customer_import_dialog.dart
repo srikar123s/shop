@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shop/database/database_helper.dart';
 import 'package:shop/repositories/customer_repository.dart';
 import 'package:shop/services/excel_customer_service.dart';
+import 'package:shop/services/top_notification_service.dart';
 
 /// Shows an interactive pre-import preview dialog for customers parsed from Excel/CSV
 Future<void> showCustomerImportDialog({
@@ -383,15 +384,12 @@ Future<void> showCustomerImportDialog({
                         Navigator.pop(dialogCtx);
                         onImportComplete();
 
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            backgroundColor: const Color(0xFF0F766E),
-                            duration: const Duration(seconds: 4),
-                            content: Text(
+                        TopNotificationService.showTopNotification(
+                          context: context,
+                          duration: const Duration(seconds: 4),
+                          message:
                               'Imported $selectedCount customers: $importedNew new, '
                               '$updatedExisting updated${balancesRecorded > 0 ? ', $balancesRecorded opening balances recorded in Khata' : ''}.',
-                            ),
-                          ),
                         );
                       },
               ),

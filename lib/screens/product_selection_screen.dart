@@ -11,6 +11,7 @@ import 'package:shop/screens/order_preview_screen.dart';
 import 'package:shop/screens/bulk_product_options_screen.dart';
 import 'package:shop/screens/product_options_screen.dart';
 import 'package:shop/services/draft_order_service.dart';
+import 'package:shop/services/top_notification_service.dart';
 import 'package:shop/services/voice_search_service.dart';
 import 'package:shop/widgets/large_action_button.dart';
 import 'package:shop/widgets/order_item_card.dart';
@@ -43,6 +44,7 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
   List<Product> _products = <Product>[];
   List<Product> _frequentlyUsed = <Product>[];
   final List<DraftOrderItem> _items = <DraftOrderItem>[];
+  final List<DraftOrderItem> _existingOrderItems = <DraftOrderItem>[];
   bool _loading = true;
   Timer? _searchDebounce;
   DraftOrder? _savedDraft;
@@ -54,9 +56,120 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
       _items.addAll(widget.initialItems!);
     }
     _loadProducts();
+    if (widget.existingOrderId != null) {
+      _loadExistingOrderItems();
+    }
     if (widget.initialItems == null || widget.initialItems!.isEmpty) {
       _checkDraft();
     }
+  }
+
+  Future<void> _loadExistingOrderItems() async {
+    final orderId = widget.existingOrderId;
+    if (orderId == null) return;
+    final details = await widget.orderRepository.getOrderDetails(orderId);
+    if (!mounted || details == null) return;
+    setState(() {
+      _existingOrderItems
+        ..clear()
+        ..addAll(details.items.map(
+          (e) => DraftOrderItem(
+            productId: e.productId,
+            itemName: e.itemName,
+            options: <String, String>{
+              for (final opt in e.options) opt.optionName: opt.optionValue,
+            },
+            quantity: e.quantityOrdered,
+            unit: e.unit,
+            isOtherItem: e.isOtherItem,
+            description: e.description,
+            notes: e.notes,
+          ),
+        ));
+    });
+  }
+
+  String _formatQty(double q) =>
+      q % 1 == 0 ? q.toInt().toString() : q.toStringAsFixed(1);
+
+  Future<bool> _addOrHandleDuplicateItem(DraftOrderItem addedItem) async {
+    final normalizedName = addedItem.itemName.trim().toLowerCase();
+    final existingIdx = _items.indexWhere((i) =>
+        (addedItem.productId != null && i.productId == addedItem.productId) ||
+        (normalizedName.isNotEmpty &&
+            i.itemName.trim().toLowerCase() == normalizedName));
+
+    if (existingIdx != -1) {
+      final existing = _items[existingIdx];
+      final action = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Item Already in Cart'),
+          content: Text(
+            '${existing.itemName} already has ${_formatQty(existing.quantity)} ${existing.unit} in your cart. What would you like to do?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'cancel'),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'replace'),
+              child: Text('Replace (${_formatQty(addedItem.quantity)})'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'add'),
+              child: Text('Add More (+${_formatQty(addedItem.quantity)})'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || action == null || action == 'cancel') return false;
+      setState(() {
+        if (action == 'replace') {
+          _items[existingIdx] = addedItem;
+        } else {
+          _items[existingIdx] = existing.copyWith(
+            quantity: existing.quantity + addedItem.quantity,
+          );
+        }
+      });
+      return true;
+    }
+
+    final existingOrderMatch = _existingOrderItems.where((i) =>
+        (addedItem.productId != null && i.productId == addedItem.productId) ||
+        (normalizedName.isNotEmpty &&
+            i.itemName.trim().toLowerCase() == normalizedName));
+    if (existingOrderMatch.isNotEmpty) {
+      final orderQty = existingOrderMatch.fold<double>(
+        0,
+        (sum, item) => sum + item.quantity,
+      );
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Item Already in Order'),
+          content: Text(
+            '${addedItem.itemName} already has ${_formatQty(orderQty)} ${existingOrderMatch.first.unit} in this order. Add ${_formatQty(addedItem.quantity)} ${addedItem.unit} more?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Add More'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || proceed != true) return false;
+    }
+
+    setState(() => _items.add(addedItem));
+    return true;
   }
 
   Future<void> _checkDraft() async {
@@ -131,6 +244,40 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
 
   Future<void> _selectProduct(Product product, {int? editIndex}) async {
     if (editIndex == null) {
+      final existingOrderMatches = _existingOrderItems
+          .where((i) =>
+              (product.id != null && i.productId == product.id) ||
+              (product.name.isNotEmpty &&
+                  i.itemName.trim().toLowerCase() ==
+                      product.name.trim().toLowerCase()))
+          .toList();
+      if (existingOrderMatches.isNotEmpty) {
+        final orderQty = existingOrderMatches.fold<double>(
+          0,
+          (sum, item) => sum + item.quantity,
+        );
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Already in Order'),
+            content: Text(
+              '${product.name} already has ${_formatQty(orderQty)} ${existingOrderMatches.first.unit} in this order. Do you want to add more?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Add More'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || proceed != true) return;
+      }
+
       final existingForThisProduct = _items
           .where((i) =>
               (product.id != null && i.productId == product.id) ||
@@ -153,6 +300,13 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
         _items.addAll(bulkItems);
       });
       _saveCurrentDraft();
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: bulkItems.isEmpty
+            ? 'Removed ${product.name} from cart'
+            : 'Updated ${product.name} in cart (${bulkItems.length} ${bulkItems.length == 1 ? 'entry' : 'entries'})',
+        duration: const Duration(seconds: 2),
+      );
       return;
     }
     final initial = _items[editIndex];
@@ -336,15 +490,14 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
 
     if (result != null) {
       final addedItem = result;
-      setState(() => _items.add(addedItem));
+      final didAdd = await _addOrHandleDuplicateItem(addedItem);
+      if (!didAdd) return;
       _saveCurrentDraft();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Added "${result.itemName}" to cart & saved to catalog (flagged for review).'),
-            backgroundColor: const Color(0xFF0F766E),
-            duration: const Duration(seconds: 3),
-          ),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message:
+              'Added "${result.itemName}" to cart & saved to catalog (flagged for review).',
         );
       }
     }
@@ -530,20 +683,18 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
     }
 
     if (added != null && mounted) {
+      final didAdd = await _addOrHandleDuplicateItem(added);
+      if (!didAdd || !mounted) return;
       setState(() {
-        _items.add(added!);
         _searchController.clear();
       });
       _saveCurrentDraft();
       await _loadProducts();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-              'Added "$name" to cart & saved to product catalog (flagged for review).'),
-          backgroundColor: const Color(0xFF0F766E),
-          duration: const Duration(seconds: 3),
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message:
+            'Added "$name" to cart & saved to product catalog (flagged for review).',
       );
     }
   }
@@ -567,9 +718,15 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
         );
       },
     );
-    if (ok == true) {
+    if (ok == true && mounted) {
+      final removedName = _items[index].itemName;
       setState(() => _items.removeAt(index));
       _saveCurrentDraft();
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Removed $removedName from cart',
+        duration: const Duration(seconds: 2),
+      );
     }
   }
 
@@ -885,7 +1042,7 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
                               _ProductSuggestions(
                                 products: _products,
                                 onProductTap: _selectProduct,
-                                cartItems: _items,
+                                cartItems: [..._existingOrderItems, ..._items],
                               )
                             else
                               Padding(
@@ -927,7 +1084,7 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
                               _ProductGrid(
                                 products: _frequentlyUsed,
                                 onProductTap: _selectProduct,
-                                cartItems: _items,
+                                cartItems: [..._existingOrderItems, ..._items],
                               ),
                               const Divider(height: 28),
                             ],
@@ -943,7 +1100,7 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
                               includeOther: true,
                               otherLabel: s.t('others'),
                               onOtherTap: _addOtherItem,
-                              cartItems: _items,
+                              cartItems: [..._existingOrderItems, ..._items],
                             ),
                           ],
                         ],

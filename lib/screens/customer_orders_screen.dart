@@ -12,6 +12,7 @@ import 'package:shop/screens/product_selection_screen.dart';
 import 'package:shop/services/share_service.dart';
 import 'package:shop/services/shop_customization_service.dart';
 import 'package:shop/services/shop_sync_service.dart';
+import 'package:shop/services/top_notification_service.dart';
 
 class CustomerOrdersScreen extends StatefulWidget {
   const CustomerOrdersScreen({
@@ -167,11 +168,9 @@ class _CustomerOrdersScreenState extends State<CustomerOrdersScreen> {
         await widget.orderRepository.closeOrderWithAllGiven(order.orderId);
         await _load();
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('${order.formattedOrderId} marked as completed.'),
-              backgroundColor: Colors.teal,
-            ),
+          TopNotificationService.showTopNotification(
+            context: context,
+            message: '${order.formattedOrderId} marked as completed.',
           );
         }
       }
@@ -458,27 +457,21 @@ class _CustomerOrdersScreenState extends State<CustomerOrdersScreen> {
       );
       await _load();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
+        TopNotificationService.showTopNotification(
+          context: context,
+          message:
               '${order.formattedOrderId} closed. Bill adjusted to ₹${deliveredBreakdown.grandTotal.toStringAsFixed(2)} with partial items note.',
-            ),
-            backgroundColor: Colors.teal,
-            duration: const Duration(seconds: 4),
-          ),
+          duration: const Duration(seconds: 4),
         );
       }
     } else if (choice == 'all_given') {
       await widget.orderRepository.closeOrderWithAllGiven(order.orderId);
       await _load();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-                '${order.formattedOrderId} marked fully delivered & completed.'),
-            backgroundColor: Colors.teal,
-            duration: const Duration(seconds: 3),
-          ),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message:
+              '${order.formattedOrderId} marked fully delivered & completed.',
         );
       }
     }
@@ -538,14 +531,11 @@ class _CustomerOrdersScreenState extends State<CustomerOrdersScreen> {
     if (!mounted) return;
     await _load();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(choice == 'delivered_only'
-            ? 'All pending orders closed with bills adjusted for delivered items.'
-            : 'All pending orders marked fully completed.'),
-        backgroundColor: Colors.teal,
-        duration: const Duration(seconds: 3),
-      ),
+    TopNotificationService.showTopNotification(
+      context: context,
+      message: choice == 'delivered_only'
+          ? 'All pending orders closed with bills adjusted for delivered items.'
+          : 'All pending orders marked fully completed.',
     );
   }
 

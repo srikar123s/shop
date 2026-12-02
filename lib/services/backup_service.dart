@@ -4,7 +4,9 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shop/database/database_helper.dart';
+import 'package:shop/services/app_notification_service.dart';
 
 class BackupService {
   const BackupService(this._databaseHelper);
@@ -28,6 +30,14 @@ class BackupService {
         'hardware_shop_backup_${DateTime.now().millisecondsSinceEpoch}.db';
     final backupPath = p.join(directory.path, backupName);
     await source.copy(backupPath);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'last_backup_at',
+        DateTime.now().toIso8601String(),
+      );
+      await AppNotificationService.instance.rescheduleBackgroundNotifications();
+    } catch (_) {}
 
     if (shareImmediately) {
       await Share.shareXFiles(

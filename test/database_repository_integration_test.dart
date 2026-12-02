@@ -945,6 +945,76 @@ void main() {
       expect(decoded.first['docId'], 'ord_gcs_preview_1');
     });
 
+    test('ProductRepository logs price_changes on updates and queries 90d past buyers', () async {
+      final prodId = await productRepo.upsertProduct(
+        const Product(
+          name: 'Angle Grinder Wheel',
+          category: 'Abrasives',
+          isActive: true,
+          configuration: ProductConfiguration(
+            steps: [],
+            defaultUnit: 'Box',
+            variantPrices: {'4 inch': 420.0},
+          ),
+        ),
+      );
+
+      // Update variant price -> should record a price_changes row
+      await productRepo.upsertProduct(
+        Product(
+          id: prodId,
+          name: 'Angle Grinder Wheel',
+          category: 'Abrasives',
+          isActive: true,
+          configuration: const ProductConfiguration(
+            steps: [],
+            defaultUnit: 'Box',
+            variantPrices: {'4 inch': 460.0},
+          ),
+        ),
+      );
+
+      final changes = await productRepo.getRecentPriceChanges(days: 7);
+      expect(changes.length, 1);
+      expect(changes.first.productName, 'Angle Grinder Wheel');
+      expect(changes.first.variantLabel, '4 inch');
+      expect(changes.first.oldPrice, 420.0);
+      expect(changes.first.newPrice, 460.0);
+      expect(changes.first.isIncrease, isTrue);
+
+      // Create customer + order buying this product -> getPastBuyersForProduct finds them
+      final buyer = await customerRepo.createCustomer(
+        name: 'Shiva Constructions',
+        phone: '9848012345',
+      );
+      await orderRepo.createOrder(
+        DraftOrder(
+          customer: buyer,
+          items: [
+            DraftOrderItem(
+              productId: prodId,
+              itemName: 'Angle Grinder Wheel',
+              options: const {'size': '4 inch'},
+              quantity: 6,
+              unit: 'Box',
+              unitPrice: 460.0,
+            ),
+          ],
+        ),
+        estimateTotal: 2760.0,
+      );
+
+      final buyers = await productRepo.getPastBuyersForProduct(
+        productId: prodId,
+        productName: 'Angle Grinder Wheel',
+        days: 90,
+      );
+      expect(buyers.length, 1);
+      expect(buyers.first.customerName, 'Shiva Constructions');
+      expect(buyers.first.phone, '9848012345');
+      expect(buyers.first.totalQuantity, 6.0);
+    });
+
     test('getOrderDetails hydrates batched options and deleted orders/customers stay excluded', () async {
       final db = await dbHelper.database;
       final activeCust = await customerRepo.createCustomer(

@@ -269,6 +269,8 @@ class OrderRepository {
     unawaited(ShopSyncService.instance.syncOrder(orderId).catchError((e) {
       debugPrint('Error syncing order in addItemsToOrder: $e');
     }));
+    unawaited(
+        _databaseHelper.checkAndEmitCreditLimitAlertForOrder(orderId).catchError((_) {}));
   }
 
   Future<List<OrderSummary>> searchOrderSummaries(
@@ -541,6 +543,8 @@ class OrderRepository {
     unawaited(ShopSyncService.instance.syncOrder(orderId).catchError((e) {
       debugPrint('Error syncing order in addItemsToOrder: $e');
     }));
+    unawaited(
+        _databaseHelper.checkAndEmitCreditLimitAlertForOrder(orderId).catchError((_) {}));
   }
 
   /// Closes an order billing ONLY the items that were actually given.
@@ -667,6 +671,8 @@ class OrderRepository {
     unawaited(ShopSyncService.instance.syncOrder(orderId).catchError((e) {
       debugPrint('Error syncing order in addItemsToOrder: $e');
     }));
+    unawaited(
+        _databaseHelper.checkAndEmitCreditLimitAlertForOrder(orderId).catchError((_) {}));
   }
 
   Future<void> closeOrder(int orderId) async {
@@ -690,6 +696,8 @@ class OrderRepository {
     unawaited(ShopSyncService.instance.syncOrder(orderId).catchError((e) {
       debugPrint('Error syncing order in addItemsToOrder: $e');
     }));
+    unawaited(
+        _databaseHelper.checkAndEmitCreditLimitAlertForOrder(orderId).catchError((_) {}));
   }
 
 

@@ -5,6 +5,7 @@ import 'package:shop/models/delivery_partner.dart';
 import 'package:shop/repositories/delivery_repository.dart';
 import 'package:shop/screens/delivery_partner_passbook_screen.dart';
 import 'package:shop/services/shop_sync_service.dart';
+import 'package:shop/services/top_notification_service.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class DeliveryPartnersScreen extends StatefulWidget {
@@ -215,11 +216,9 @@ class _DeliveryPartnersScreenState extends State<DeliveryPartnersScreen> {
     await _repo.deletePartner(pid);
     await _loadPartners();
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${partner.name} deleted.'),
-          backgroundColor: Colors.red.shade700,
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: '${partner.name} deleted.',
       );
     }
   }

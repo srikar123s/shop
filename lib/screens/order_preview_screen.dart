@@ -95,11 +95,10 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
 
   bool _ensureAllItemsPriced(String actionName) {
     if (widget.draftOrder.items.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Cannot proceed with empty order. Please add items.'),
-          backgroundColor: Colors.red,
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Cannot proceed with empty order. Please add items.',
+        isError: true,
       );
       return false;
     }
@@ -279,9 +278,10 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
                   onPressed: () {
                     final parsed = double.tryParse(rateCtrl.text.trim());
                     if (parsed == null || parsed < 0 || parsed > 100) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                            content: Text('Please enter a valid GST percentage (0–100%)')),
+                      TopNotificationService.showTopNotification(
+                        context: context,
+                        message: 'Please enter a valid GST percentage (0–100%)',
+                        isError: true,
                       );
                       return;
                     }
@@ -381,10 +381,10 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
                     final amount =
                         double.tryParse(amountCtrl.text.trim()) ?? 0.0;
                     if (name.isEmpty || amount <= 0) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                            content: Text(
-                                'Please enter valid charge name and amount')),
+                      TopNotificationService.showTopNotification(
+                        context: context,
+                        message: 'Please enter valid charge name and amount',
+                        isError: true,
                       );
                       return;
                     }
@@ -601,11 +601,10 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
           await widget.orderRepository.getOrderDetails(newOrderId);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to save order: $e'),
-            backgroundColor: Colors.red,
-          ),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message: 'Failed to save order: $e',
+          isError: true,
         );
       }
       return;
@@ -624,11 +623,9 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
       // Pop back to OrderDetailsScreen so the user sees the updated order with added items
       Navigator.of(context).pop();
       Navigator.of(context).pop();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Items added to $orderIdFormatted successfully!'),
-          backgroundColor: const Color(0xFF0F766E),
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Items added to $orderIdFormatted successfully!',
       );
       return;
     }

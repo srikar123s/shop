@@ -12,9 +12,11 @@ import 'package:shop/screens/simple_product_admin_screen.dart';
 import 'package:shop/screens/storage_management_screen.dart';
 import 'package:shop/services/app_notification_service.dart';
 import 'package:shop/services/fcm_service.dart';
+import 'package:shop/services/invoice_pdf_service.dart';
 import 'package:shop/services/shop_customization_service.dart';
 import 'package:shop/services/shop_sync_service.dart';
 import 'package:shop/services/storage_monitor_service.dart';
+import 'package:shop/services/top_notification_service.dart';
 
 class ShopSettingsScreen extends StatefulWidget {
   const ShopSettingsScreen({
@@ -62,6 +64,26 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
   int _priceCautionDays = 30;
   bool _priceCautionEnabled = true;
 
+  bool _khataOverdueEnabled = true;
+  TimeOfDay _khataOverdueTime = const TimeOfDay(hour: 11, minute: 0);
+  int _khataOverdueDays = 30;
+  bool _creditLimitAlertEnabled = true;
+
+  bool _driverPayoutEnabled = true;
+  TimeOfDay _driverPayoutTime = const TimeOfDay(hour: 20, minute: 0);
+  int _driverPayoutDay = 0;
+
+  bool _unpricedItemsEnabled = true;
+  TimeOfDay _unpricedItemsTime = const TimeOfDay(hour: 18, minute: 30);
+
+  bool _orderPaymentPushEnabled = true;
+
+  bool _backupReminderEnabled = true;
+  TimeOfDay _backupReminderTime = const TimeOfDay(hour: 20, minute: 30);
+  int _backupReminderDays = 7;
+
+  List<CustomReminderItem> _customReminders = [];
+
   @override
   void initState() {
     super.initState();
@@ -97,6 +119,20 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
     final dailyTime = await AppNotificationService.instance.getDailyReportTime();
     final cautionDays = await AppNotificationService.instance.getPriceCautionDays();
     final cautionEnabled = await AppNotificationService.instance.isPriceCautionEnabled();
+    final khataOverdueOn = await AppNotificationService.instance.isKhataOverdueEnabled();
+    final khataOverdueTime = await AppNotificationService.instance.getKhataOverdueTime();
+    final khataOverdueDays = await AppNotificationService.instance.getKhataOverdueDays();
+    final creditLimitOn = await AppNotificationService.instance.isCreditLimitAlertEnabled();
+    final driverPayoutOn = await AppNotificationService.instance.isDriverPayoutEnabled();
+    final driverPayoutTime = await AppNotificationService.instance.getDriverPayoutTime();
+    final driverPayoutDay = await AppNotificationService.instance.getDriverPayoutDay();
+    final unpricedOn = await AppNotificationService.instance.isUnpricedItemsEnabled();
+    final unpricedTime = await AppNotificationService.instance.getUnpricedItemsTime();
+    final orderPaymentPushOn = await AppNotificationService.instance.isOrderPaymentPushEnabled();
+    final backupOn = await AppNotificationService.instance.isBackupReminderEnabled();
+    final backupTime = await AppNotificationService.instance.getBackupReminderTime();
+    final backupDays = await AppNotificationService.instance.getBackupReminderDays();
+    final customReminders = await AppNotificationService.instance.getCustomReminders();
 
     if (mounted) {
       setState(() {
@@ -110,6 +146,20 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
         _dailyReportTime = dailyTime;
         _priceCautionDays = cautionDays;
         _priceCautionEnabled = cautionEnabled;
+        _khataOverdueEnabled = khataOverdueOn;
+        _khataOverdueTime = khataOverdueTime;
+        _khataOverdueDays = khataOverdueDays;
+        _creditLimitAlertEnabled = creditLimitOn;
+        _driverPayoutEnabled = driverPayoutOn;
+        _driverPayoutTime = driverPayoutTime;
+        _driverPayoutDay = driverPayoutDay;
+        _unpricedItemsEnabled = unpricedOn;
+        _unpricedItemsTime = unpricedTime;
+        _orderPaymentPushEnabled = orderPaymentPushOn;
+        _backupReminderEnabled = backupOn;
+        _backupReminderTime = backupTime;
+        _backupReminderDays = backupDays;
+        _customReminders = customReminders;
       });
     }
   }
@@ -188,6 +238,149 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
     }
   }
 
+  static const _weekdayLabels = <int, String>{
+    1: 'Mon',
+    2: 'Tue',
+    3: 'Wed',
+    4: 'Thu',
+    5: 'Fri',
+    6: 'Sat',
+    7: 'Sun',
+  };
+
+  Future<void> _showCustomReminderEditor({CustomReminderItem? existing}) async {
+    final titleCtrl = TextEditingController(text: existing?.title ?? '');
+    final noteCtrl = TextEditingController(text: existing?.note ?? '');
+    var selectedTime = existing != null
+        ? TimeOfDay(hour: existing.hour, minute: existing.minute)
+        : const TimeOfDay(hour: 9, minute: 0);
+    final selectedDays = Set<int>.from(existing?.weekdays ?? const []);
+
+    final saved = await showDialog<CustomReminderItem>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDState) => AlertDialog(
+          title: Text(existing == null ? 'Add Custom Reminder' : 'Edit Custom Reminder'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: titleCtrl,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(
+                    labelText: 'Reminder Title *',
+                    hintText: 'e.g. Order Cement Stock',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: noteCtrl,
+                  textCapitalization: TextCapitalization.sentences,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Note (Optional)',
+                    hintText: 'e.g. Call wholesale supplier',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ActionChip(
+                  avatar: const Icon(Icons.access_time, size: 18, color: Color(0xFF0F766E)),
+                  label: Text('Time: ${_formatTimeOfDay(selectedTime)} (Tap to change)'),
+                  onPressed: () async {
+                    final picked = await showTimePicker(
+                      context: ctx,
+                      initialTime: selectedTime,
+                    );
+                    if (picked != null) {
+                      setDState(() => selectedTime = picked);
+                    }
+                  },
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Repeat Days (leave all unselected for Daily):',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.grey),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: _weekdayLabels.entries.map((e) {
+                    final isSel = selectedDays.contains(e.key);
+                    return FilterChip(
+                      label: Text(e.value),
+                      selected: isSel,
+                      onSelected: (v) {
+                        setDState(() {
+                          if (v) {
+                            selectedDays.add(e.key);
+                          } else {
+                            selectedDays.remove(e.key);
+                          }
+                        });
+                      },
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('CANCEL'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final title = titleCtrl.text.trim();
+                if (title.isEmpty) return;
+                final sortedDays = selectedDays.toList()..sort();
+                Navigator.pop(
+                  ctx,
+                  CustomReminderItem(
+                    id: existing?.id ??
+                        (DateTime.now().millisecondsSinceEpoch & 0x7FFFFFFF),
+                    title: title,
+                    note: noteCtrl.text.trim(),
+                    hour: selectedTime.hour,
+                    minute: selectedTime.minute,
+                    weekdays: sortedDays,
+                    enabled: existing?.enabled ?? true,
+                  ),
+                );
+              },
+              child: const Text('SAVE'),
+            ),
+          ],
+        ),
+      ),
+    );
+    titleCtrl.dispose();
+    noteCtrl.dispose();
+    if (saved == null) return;
+
+    final updated = List<CustomReminderItem>.from(_customReminders);
+    if (existing != null) {
+      final idx = updated.indexWhere((e) => e.id == existing.id);
+      if (idx >= 0) {
+        updated[idx] = saved;
+      } else {
+        updated.add(saved);
+      }
+    } else {
+      updated.add(saved);
+    }
+    await AppNotificationService.instance.setCustomReminders(updated);
+    _syncNotificationSchedule();
+    if (mounted) {
+      setState(() => _customReminders = updated);
+    }
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -207,11 +400,10 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
 
   bool _requireOwnerForProfileEdit(String settingName) {
     if (ShopSyncService.instance.isOwner) return true;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Permission Denied: Only Shop Owner can edit $settingName.'),
-        backgroundColor: Colors.red,
-      ),
+    TopNotificationService.showTopNotification(
+      context: context,
+      message: 'Permission Denied: Only Shop Owner can edit $settingName.',
+      isError: true,
     );
     return false;
   }
@@ -265,11 +457,9 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
       if (saved == true && text.isNotEmpty) {
         await _customService.setShopName(text);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Shop name updated to "$text"!'),
-              backgroundColor: const Color(0xFF0F766E),
-            ),
+          TopNotificationService.showTopNotification(
+            context: context,
+            message: 'Shop name updated to "$text"!',
           );
         }
       }
@@ -322,11 +512,9 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
       if (saved == true) {
         await onSave(text);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('$title updated!'),
-              backgroundColor: const Color(0xFF0F766E),
-            ),
+          TopNotificationService.showTopNotification(
+            context: context,
+            message: '$title updated!',
           );
         }
       }
@@ -359,11 +547,9 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
     if (confirmed == true && mounted) {
       await DatabaseHelper.instance.clearOrderHistory();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('All past order history cleared successfully.'),
-          backgroundColor: Colors.teal,
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'All past order history cleared successfully.',
       );
     }
   }
@@ -392,11 +578,9 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
     if (confirmed == true && mounted) {
       await DatabaseHelper.instance.clearProductsCatalog();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Products catalog cleared.'),
-          backgroundColor: Colors.teal,
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Products catalog cleared.',
       );
     }
   }
@@ -425,11 +609,9 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
     if (confirmed == true && mounted) {
       await DatabaseHelper.instance.resetAllShopData();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('All shop data has been reset.'),
-          backgroundColor: Colors.red,
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'All shop data has been reset.',
       );
     }
   }
@@ -650,6 +832,72 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
                     );
                   },
                 ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.campaign_outlined,
+                      color: Color(0xFF16A34A)),
+                  title: const Text('WhatsApp Rate Channel Link',
+                      style: TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 14)),
+                  subtitle: Text(
+                    _customService.whatsappChannelUrl.isNotEmpty
+                        ? _customService.whatsappChannelUrl
+                        : 'Optional: Add your free WhatsApp Channel invite link for bills & rate card',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: _customService.whatsappChannelUrl.isNotEmpty
+                            ? Colors.black87
+                            : Colors.grey),
+                  ),
+                  trailing: const Icon(Icons.chevron_right, color: Colors.grey),
+                  onTap: () {
+                    if (!_requireOwnerForProfileEdit('WhatsApp Channel Link')) {
+                      return;
+                    }
+                    _editFieldDialog(
+                      title: 'WhatsApp Rate Channel Link',
+                      label: 'Channel Invite URL',
+                      hint: 'https://whatsapp.com/channel/...',
+                      initialValue: _customService.whatsappChannelUrl,
+                      onSave: _customService.setWhatsappChannelUrl,
+                    );
+                  },
+                ),
+                if (!_customService.isPureOfflineMode &&
+                    ShopSyncService.instance.liveRateCardUrl != null) ...[
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.qr_code_2_rounded,
+                        color: Color(0xFF0F766E)),
+                    title: const Text('Counter Live Rate QR Poster',
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 14)),
+                    subtitle: Text(
+                      ShopSyncService.instance.liveRateCardUrl!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, color: Colors.teal),
+                    ),
+                    trailing: FilledButton.tonalIcon(
+                      icon: const Icon(Icons.print_outlined, size: 16),
+                      label: const Text('Print QR'),
+                      onPressed: () async {
+                        final shopCode =
+                            ShopSyncService.instance.currentShop?.shopCode ?? '';
+                        await InvoicePdfService.instance
+                            .printCounterRateQrPoster(
+                          shopName: _customService.shopName,
+                          shopCode: shopCode,
+                          rateUrl: ShopSyncService.instance.liveRateCardUrl!,
+                          whatsappChannelUrl: _customService.whatsappChannelUrl,
+                          shopPhone: _customService.shopPhone,
+                        );
+                      },
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -693,12 +941,11 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
               trailing: const Icon(Icons.chevron_right, color: Colors.grey),
               onTap: () {
                 if (!ShopSyncService.instance.canChangeShortcuts) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                          'Permission Denied: Only Master Device can modify quantity shortcuts.'),
-                      backgroundColor: Colors.red,
-                    ),
+                  TopNotificationService.showTopNotification(
+                    context: context,
+                    message:
+                        'Permission Denied: Only Master Device can modify quantity shortcuts.',
+                    isError: true,
                   );
                   return;
                 }
@@ -1212,6 +1459,468 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
                       ),
                     ),
                   ],
+                  const Divider(height: 1),
+
+                  // SECTION 5: OVERDUE KHATA / UDHAAR FOLLOW-UP
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.menu_book_rounded,
+                                size: 20, color: Colors.amber.shade900),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text(
+                                'Overdue Khata / Udhaar Follow-up',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF92400E),
+                                ),
+                              ),
+                            ),
+                            Switch(
+                              value: _khataOverdueEnabled,
+                              onChanged: (val) async {
+                                await AppNotificationService.instance
+                                    .setKhataOverdueEnabled(val);
+                                _syncNotificationSchedule();
+                                if (!mounted) return;
+                                setState(() => _khataOverdueEnabled = val);
+                              },
+                            ),
+                          ],
+                        ),
+                        if (_khataOverdueEnabled) ...[
+                          const Text(
+                            'Reminds you to follow up with customers whose Udhaar is overdue.',
+                            style: TextStyle(fontSize: 11, color: Colors.grey),
+                          ),
+                          const SizedBox(height: 6),
+                          ActionChip(
+                            avatar: const Icon(Icons.access_time,
+                                size: 16, color: Color(0xFF92400E)),
+                            label: Text(
+                                'Alert Time: ${_formatTimeOfDay(_khataOverdueTime)} (Tap to edit)'),
+                            onPressed: () => _pickTime(
+                              current: _khataOverdueTime,
+                              onSaved: (t) async {
+                                _khataOverdueTime = t;
+                                await AppNotificationService.instance
+                                    .setKhataOverdueTime(t);
+                                _syncNotificationSchedule();
+                              },
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [15, 30, 45, 60].map((d) {
+                              return ChoiceChip(
+                                label: Text('>$d Days${d == 30 ? ' (Default)' : ''}'),
+                                selected: _khataOverdueDays == d,
+                                onSelected: (sel) async {
+                                  if (sel) {
+                                    await AppNotificationService.instance
+                                        .setKhataOverdueDays(d);
+                                    _syncNotificationSchedule();
+                                    if (!mounted) return;
+                                    setState(() => _khataOverdueDays = d);
+                                  }
+                                },
+                              );
+                            }).toList(),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+
+                  const Divider(height: 1),
+
+                  // SECTION 6: CREDIT LIMIT ALERT
+                  SwitchListTile(
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+                    secondary: Icon(Icons.warning_amber_rounded,
+                        color: Colors.red.shade700),
+                    title: const Text(
+                      'Customer Credit Limit Alerts',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                    ),
+                    subtitle: const Text(
+                      'Alerts when a customer reaches 80% or crosses their Khata credit limit.',
+                      style: TextStyle(fontSize: 11, color: Colors.grey),
+                    ),
+                    value: _creditLimitAlertEnabled,
+                    onChanged: (val) async {
+                      await AppNotificationService.instance
+                          .setCreditLimitAlertEnabled(val);
+                      _syncNotificationSchedule();
+                      if (!mounted) return;
+                      setState(() => _creditLimitAlertEnabled = val);
+                    },
+                  ),
+
+                  const Divider(height: 1),
+
+                  // SECTION 7: DRIVER PAYOUT REMINDER
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.local_shipping_outlined,
+                                size: 20, color: Colors.deepOrange.shade700),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text(
+                                'Driver Khata Payout Reminder',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF9A3412),
+                                ),
+                              ),
+                            ),
+                            Switch(
+                              value: _driverPayoutEnabled,
+                              onChanged: (val) async {
+                                await AppNotificationService.instance
+                                    .setDriverPayoutEnabled(val);
+                                _syncNotificationSchedule();
+                                if (!mounted) return;
+                                setState(() => _driverPayoutEnabled = val);
+                              },
+                            ),
+                          ],
+                        ),
+                        if (_driverPayoutEnabled) ...[
+                          const Text(
+                            'Reminds when drivers have pending settlement balances.',
+                            style: TextStyle(fontSize: 11, color: Colors.grey),
+                          ),
+                          const SizedBox(height: 6),
+                          ActionChip(
+                            avatar: const Icon(Icons.access_time,
+                                size: 16, color: Color(0xFF9A3412)),
+                            label: Text(
+                                'Time: ${_formatTimeOfDay(_driverPayoutTime)} (Tap to edit)'),
+                            onPressed: () => _pickTime(
+                              current: _driverPayoutTime,
+                              onSaved: (t) async {
+                                _driverPayoutTime = t;
+                                await AppNotificationService.instance
+                                    .setDriverPayoutTime(t);
+                                _syncNotificationSchedule();
+                              },
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: const <int, String>{
+                              0: 'Daily',
+                              6: 'Every Sat',
+                              7: 'Every Sun',
+                              5: 'Every Fri',
+                              1: 'Every Mon',
+                            }.entries.map((e) {
+                              return ChoiceChip(
+                                label: Text(e.value),
+                                selected: _driverPayoutDay == e.key,
+                                onSelected: (sel) async {
+                                  if (sel) {
+                                    await AppNotificationService.instance
+                                        .setDriverPayoutDay(e.key);
+                                    _syncNotificationSchedule();
+                                    if (!mounted) return;
+                                    setState(() => _driverPayoutDay = e.key);
+                                  }
+                                },
+                              );
+                            }).toList(),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+
+                  const Divider(height: 1),
+
+                  // SECTION 8: UNPRICED ITEMS REMINDER
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.currency_rupee_rounded,
+                                size: 20, color: Color(0xFF0F766E)),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text(
+                                'Unpriced Order Items Reminder',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF0F766E),
+                                ),
+                              ),
+                            ),
+                            Switch(
+                              value: _unpricedItemsEnabled,
+                              onChanged: (val) async {
+                                await AppNotificationService.instance
+                                    .setUnpricedItemsEnabled(val);
+                                _syncNotificationSchedule();
+                                if (!mounted) return;
+                                setState(() => _unpricedItemsEnabled = val);
+                              },
+                            ),
+                          ],
+                        ),
+                        if (_unpricedItemsEnabled) ...[
+                          const Text(
+                            'Alerts if open orders still have ₹0 items needing rates before closing.',
+                            style: TextStyle(fontSize: 11, color: Colors.grey),
+                          ),
+                          const SizedBox(height: 6),
+                          ActionChip(
+                            avatar: const Icon(Icons.access_time,
+                                size: 16, color: Color(0xFF0F766E)),
+                            label: Text(
+                                'Check Time: ${_formatTimeOfDay(_unpricedItemsTime)} (Tap to edit)'),
+                            onPressed: () => _pickTime(
+                              current: _unpricedItemsTime,
+                              onSaved: (t) async {
+                                _unpricedItemsTime = t;
+                                await AppNotificationService.instance
+                                    .setUnpricedItemsTime(t);
+                                _syncNotificationSchedule();
+                              },
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+
+                  if (!_customService.isPureOfflineMode) ...[
+                    const Divider(height: 1),
+                    SwitchListTile(
+                      contentPadding:
+                          const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+                      secondary: Icon(Icons.cloud_done_outlined,
+                          color: Colors.teal.shade700),
+                      title: const Text(
+                        'Order Closed & Payment Live Push',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                      subtitle: const Text(
+                        'Send live FCM push notifications when connected devices close bills or collect payments.',
+                        style: TextStyle(fontSize: 11, color: Colors.grey),
+                      ),
+                      value: _orderPaymentPushEnabled,
+                      onChanged: (val) async {
+                        await AppNotificationService.instance
+                            .setOrderPaymentPushEnabled(val);
+                        _syncNotificationSchedule();
+                        if (!mounted) return;
+                        setState(() => _orderPaymentPushEnabled = val);
+                      },
+                    ),
+                  ],
+
+                  const Divider(height: 1),
+
+                  // SECTION 9: DATABASE BACKUP REMINDER
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.backup_outlined,
+                                size: 20, color: Colors.indigo.shade700),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text(
+                                'Database Backup Reminder',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF3730A3),
+                                ),
+                              ),
+                            ),
+                            Switch(
+                              value: _backupReminderEnabled,
+                              onChanged: (val) async {
+                                await AppNotificationService.instance
+                                    .setBackupReminderEnabled(val);
+                                _syncNotificationSchedule();
+                                if (!mounted) return;
+                                setState(() => _backupReminderEnabled = val);
+                              },
+                            ),
+                          ],
+                        ),
+                        if (_backupReminderEnabled) ...[
+                          const Text(
+                            'Reminds you to export a shop database backup if overdue.',
+                            style: TextStyle(fontSize: 11, color: Colors.grey),
+                          ),
+                          const SizedBox(height: 6),
+                          ActionChip(
+                            avatar: const Icon(Icons.access_time,
+                                size: 16, color: Color(0xFF3730A3)),
+                            label: Text(
+                                'Time: ${_formatTimeOfDay(_backupReminderTime)} (Tap to edit)'),
+                            onPressed: () => _pickTime(
+                              current: _backupReminderTime,
+                              onSaved: (t) async {
+                                _backupReminderTime = t;
+                                await AppNotificationService.instance
+                                    .setBackupReminderTime(t);
+                                _syncNotificationSchedule();
+                              },
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [1, 3, 7, 15, 30].map((d) {
+                              return ChoiceChip(
+                                label: Text('Every $d d${d == 7 ? ' (Default)' : ''}'),
+                                selected: _backupReminderDays == d,
+                                onSelected: (sel) async {
+                                  if (sel) {
+                                    await AppNotificationService.instance
+                                        .setBackupReminderDays(d);
+                                    _syncNotificationSchedule();
+                                    if (!mounted) return;
+                                    setState(() => _backupReminderDays = d);
+                                  }
+                                },
+                              );
+                            }).toList(),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+
+                  const Divider(height: 1),
+
+                  // SECTION 10: CUSTOM OWNER REMINDERS
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.edit_notifications_outlined,
+                                size: 20, color: Color(0xFF0F766E)),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text(
+                                'Custom Owner Reminders',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF0F766E),
+                                ),
+                              ),
+                            ),
+                            TextButton.icon(
+                              onPressed: () => _showCustomReminderEditor(),
+                              icon: const Icon(Icons.add_alarm, size: 16),
+                              label: const Text('Add'),
+                            ),
+                          ],
+                        ),
+                        if (_customReminders.isEmpty)
+                          Text(
+                            'Create your own custom reminders (e.g. supplier orders, rent, stock check).',
+                            style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                          )
+                        else
+                          ..._customReminders.map((rem) {
+                            final daySummary = rem.weekdays.isEmpty
+                                ? 'Daily'
+                                : rem.weekdays
+                                    .map((d) => _weekdayLabels[d] ?? '')
+                                    .where((s) => s.isNotEmpty)
+                                    .join(', ');
+                            final timeText = _formatTimeOfDay(
+                              TimeOfDay(hour: rem.hour, minute: rem.minute),
+                            );
+                            return ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              onTap: () => _showCustomReminderEditor(existing: rem),
+                              title: Text(
+                                rem.title,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w600, fontSize: 13),
+                              ),
+                              subtitle: Text(
+                                '$timeText • $daySummary${rem.note.isNotEmpty ? ' — ${rem.note}' : ''}',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Switch(
+                                    value: rem.enabled,
+                                    onChanged: (val) async {
+                                      final updated = _customReminders
+                                          .map((e) => e.id == rem.id
+                                              ? e.copyWith(enabled: val)
+                                              : e)
+                                          .toList();
+                                      await AppNotificationService.instance
+                                          .setCustomReminders(updated);
+                                      _syncNotificationSchedule();
+                                      if (!mounted) return;
+                                      setState(() => _customReminders = updated);
+                                    },
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.delete_outline,
+                                        size: 18, color: Colors.redAccent),
+                                    onPressed: () async {
+                                      final updated = _customReminders
+                                          .where((e) => e.id != rem.id)
+                                          .toList();
+                                      await AppNotificationService.instance
+                                          .setCustomReminders(updated);
+                                      _syncNotificationSchedule();
+                                      if (!mounted) return;
+                                      setState(() => _customReminders = updated);
+                                    },
+                                  ),
+                                ],
+                              ),
+                            );
+                          }),
+                      ],
+                    ),
+                  ),
                 ],
                 const Divider(height: 1),
                 _buildClosedAppHealthCard(),
@@ -1246,20 +1955,18 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
                       await _refreshDiagnostics();
                       if (context.mounted) {
                         if (enabled) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('🔔 Notification sent! Check status bar and sound.'),
-                              backgroundColor: Color(0xFF0F766E),
-                              duration: Duration(seconds: 3),
-                            ),
+                          TopNotificationService.showTopNotification(
+                            context: context,
+                            message:
+                                '🔔 Notification sent! Check status bar and sound.',
                           );
                         } else {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('⚠️ System notifications are BLOCKED! Tap "Fix" above to allow notifications.'),
-                              backgroundColor: Colors.red,
-                              duration: Duration(seconds: 5),
-                            ),
+                          TopNotificationService.showTopNotification(
+                            context: context,
+                            message:
+                                '⚠️ System notifications are BLOCKED! Tap "Fix" above to allow notifications.',
+                            duration: const Duration(seconds: 5),
+                            isError: true,
                           );
                         }
                       }
@@ -1301,18 +2008,13 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
                       final exactOk =
                           _diagnostics['exactAlarmsAllowed'] != false;
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              batteryOk && exactOk
-                                  ? '⏰ Native closed-app alarm set for $targetTime! Close or lock the app to test.'
-                                  : '⏰ Alarm set for $targetTime — tap "Unrestricted Battery" above if phone suppresses closed-app alarms.',
-                            ),
-                            backgroundColor: batteryOk && exactOk
-                                ? const Color(0xFF0F766E)
-                                : Colors.orange.shade800,
-                            duration: const Duration(seconds: 5),
-                          ),
+                        TopNotificationService.showTopNotification(
+                          context: context,
+                          message: batteryOk && exactOk
+                              ? '⏰ Native closed-app alarm set for $targetTime! Close or lock the app to test.'
+                              : '⏰ Alarm set for $targetTime — tap "Unrestricted Battery" above if phone suppresses closed-app alarms.',
+                          duration: const Duration(seconds: 5),
+                          isError: !(batteryOk && exactOk),
                         );
                       }
                     },
@@ -1361,8 +2063,9 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
                                   onPressed: () {
                                     Clipboard.setData(ClipboardData(text: token));
                                     Navigator.pop(ctx);
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(content: Text('FCM Token copied to clipboard!')),
+                                    TopNotificationService.showTopNotification(
+                                      context: context,
+                                      message: 'FCM Token copied to clipboard!',
                                     );
                                   },
                                 ),
@@ -1384,11 +2087,11 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
                             : () async {
                                 final currentShop = ShopSyncService.instance.currentShop;
                                 if (currentShop == null) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text('⚠️ Link or create a shop in Cloud Sync first to push to all devices!'),
-                                      backgroundColor: Colors.orange,
-                                    ),
+                                  TopNotificationService.showTopNotification(
+                                    context: context,
+                                    message:
+                                        '⚠️ Link or create a shop in Cloud Sync first to push to all devices!',
+                                    isError: true,
                                   );
                                   return;
                                 }
@@ -1403,12 +2106,12 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
                                 if (!res.ok) {
                                   if (mounted) setState(() => _pushingCloudTest = false);
                                   if (context.mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text('❌ Cloud push failed: ${res.error ?? "Firestore permission denied"}'),
-                                        backgroundColor: Colors.red,
-                                        duration: const Duration(seconds: 5),
-                                      ),
+                                    TopNotificationService.showTopNotification(
+                                      context: context,
+                                      message:
+                                          '❌ Cloud push failed: ${res.error ?? "Firestore permission denied"}',
+                                      duration: const Duration(seconds: 5),
+                                      isError: true,
                                     );
                                   }
                                   return;
@@ -1421,23 +2124,19 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
                                 if (mounted) setState(() => _pushingCloudTest = false);
                                 if (context.mounted) {
                                   if (dispatchStatus.dispatched) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text('☁️ FCM push dispatched by cloud to all "${currentShop.shopCode}" devices!'),
-                                        backgroundColor: const Color(0xFF2563EB),
-                                      ),
+                                    TopNotificationService.showTopNotification(
+                                      context: context,
+                                      message:
+                                          '☁️ FCM push dispatched by cloud to all "${currentShop.shopCode}" devices!',
                                     );
                                   } else {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          dispatchStatus.error != null
-                                              ? '⚠️ Cloud Function error: ${dispatchStatus.error}'
-                                              : 'ℹ️ Queued in Firestore for open devices. Closed-device FCM push requires Firebase Functions deployed (scheduled reminders work offline via native alarms!).',
-                                        ),
-                                        backgroundColor: Colors.orange.shade800,
-                                        duration: const Duration(seconds: 6),
-                                      ),
+                                    TopNotificationService.showTopNotification(
+                                      context: context,
+                                      message: dispatchStatus.error != null
+                                          ? '⚠️ Cloud Function error: ${dispatchStatus.error}'
+                                          : 'ℹ️ Queued in Firestore for open devices. Closed-device FCM push requires Firebase Functions deployed (scheduled reminders work offline via native alarms!).',
+                                      duration: const Duration(seconds: 6),
+                                      isError: dispatchStatus.error != null,
                                     );
                                   }
                                 }

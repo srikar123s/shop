@@ -6,6 +6,7 @@ import 'package:shop/services/archive_service.dart';
 import 'package:shop/services/backup_service.dart';
 import 'package:shop/services/shop_sync_service.dart';
 import 'package:shop/services/storage_monitor_service.dart';
+import 'package:shop/services/top_notification_service.dart';
 
 class StorageManagementScreen extends StatefulWidget {
   const StorageManagementScreen({super.key});
@@ -75,22 +76,21 @@ class _StorageManagementScreenState extends State<StorageManagementScreen> {
   Future<void> _runStorageCheck() async {
     final shop = ShopSyncService.instance.currentShop;
     if (shop == null || !ShopSyncService.instance.isConnected) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
+      TopNotificationService.showTopNotification(
+        context: context,
+        message:
             'Cloud Sync is not connected. Connect Shop Sync to run a cloud storage check.',
-          ),
-        ),
+        isError: true,
       );
       return;
     }
 
     if (!ShopSyncService.instance.isOwner) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Only the Shop Owner can trigger manual cloud storage checks.'),
-          backgroundColor: Colors.red,
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message:
+            'Only the Shop Owner can trigger manual cloud storage checks.',
+        isError: true,
       );
       return;
     }
@@ -108,11 +108,16 @@ class _StorageManagementScreenState extends State<StorageManagementScreen> {
           : result == 'error'
               ? 'Backend storage check reported an error. Check Cleanup History.'
               : 'Cloud storage check completed.';
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: msg,
+      );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not request storage check: $e')),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Could not request storage check: $e',
+        isError: true,
       );
     } finally {
       if (mounted) setState(() => _busyAction = false);
@@ -125,13 +130,16 @@ class _StorageManagementScreenState extends State<StorageManagementScreen> {
       final path = await BackupService(DatabaseHelper.instance)
           .createBackup(shareImmediately: true);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Backup created: $path')),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Backup created: $path',
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Backup failed: $e')),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Backup failed: $e',
+        isError: true,
       );
     } finally {
       if (mounted) setState(() => _busyAction = false);
@@ -350,8 +358,10 @@ class _StorageManagementScreenState extends State<StorageManagementScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not read archive: $e')),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Could not read archive: $e',
+        isError: true,
       );
     }
   }
@@ -383,19 +393,16 @@ class _StorageManagementScreenState extends State<StorageManagementScreen> {
       final restoredCount = await _archiveService.restoreArchive(arch.archiveId);
       await _refreshAll();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Successfully restored $restoredCount records.'),
-          backgroundColor: Colors.green.shade700,
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Successfully restored $restoredCount records.',
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Restore failed: $e'),
-          backgroundColor: Colors.red,
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Restore failed: $e',
+        isError: true,
       );
     } finally {
       if (mounted) setState(() => _busyAction = false);

@@ -419,6 +419,109 @@ extension ShopSyncEntitiesExtension on ShopSyncService {
     _scheduleDebouncedNotify();
   }
 
+  /// Public Firebase Hosting URL for this shop's Live Rate Card webpage.
+  String? get liveRateCardUrl {
+    final code = _currentShop?.shopCode.trim();
+    if (code == null || code.isEmpty) return null;
+    final projectId = DefaultFirebaseOptions.currentPlatform.projectId;
+    return 'https://$projectId.web.app/?shop=${Uri.encodeComponent(code)}';
+  }
+
+  /// Publishes a lightweight public rate card snapshot (active products + recent 7-day price changes)
+  /// to `public_rate_cards/{shopCode}` so customers can view live rates via link/QR without login.
+  Future<bool> publishPublicRateCard() async {
+    if (_currentShop == null || !canManageProducts || !_isFirebaseAvailable) {
+      return false;
+    }
+    final shopCode = _currentShop!.shopCode.trim();
+    if (shopCode.isEmpty) return false;
+
+    final db = await _dbHelper.database;
+    final prodRows = await db.query(
+      'products',
+      where: 'is_active = 1 AND deleted_at IS NULL',
+      orderBy: 'category COLLATE NOCASE ASC, name COLLATE NOCASE ASC',
+    );
+
+    final productsPayload = <Map<String, dynamic>>[];
+    for (final row in prodRows) {
+      final prod = Product.fromMap(row);
+      final cfg = prod.configuration;
+      final variants = <Map<String, dynamic>>[];
+      final seenLabels = <String>{};
+      if (cfg.variantPrices.isNotEmpty) {
+        cfg.variantPrices.forEach((rawKey, price) {
+          if (price <= 0) return;
+          final label = rawKey
+              .split(RegExp(r'__|\s*•\s*'))
+              .map((e) => e.trim())
+              .where((e) => e.isNotEmpty)
+              .join(' • ');
+          final cleanLabel = label.isEmpty ? 'Standard' : label;
+          if (seenLabels.add(cleanLabel.toLowerCase())) {
+            variants.add({'label': cleanLabel, 'price': price});
+          }
+        });
+      }
+      if (variants.isEmpty && cfg.basePrice > 0) {
+        variants.add({'label': 'Standard', 'price': cfg.basePrice});
+      }
+      if (variants.isEmpty) continue;
+      productsPayload.add({
+        'name': prod.name.trim(),
+        'category': prod.category.trim(),
+        'unit': cfg.defaultUnit ?? 'pcs',
+        'variants': variants,
+        'priceUpdatedAt': (prod.priceUpdatedAt ?? prod.updatedAt ?? prod.createdAt)
+                ?.toIso8601String() ??
+            DateTime.now().toIso8601String(),
+      });
+    }
+
+    final cutoff7d = DateTime.now().subtract(const Duration(days: 7)).toIso8601String();
+    final changeRows = await db.query(
+      'price_changes',
+      where: 'changed_at >= ?',
+      whereArgs: [cutoff7d],
+      orderBy: 'changed_at DESC',
+      limit: 60,
+    );
+    final recentChanges = changeRows
+        .map((r) => {
+              'productName': (r['product_name'] as String?) ?? '',
+              'category': (r['category'] as String?) ?? '',
+              'variantLabel': (r['variant_label'] as String?) ?? 'Standard',
+              'unit': (r['unit'] as String?) ?? 'pcs',
+              'oldPrice': (r['old_price'] as num?)?.toDouble() ?? 0.0,
+              'newPrice': (r['new_price'] as num?)?.toDouble() ?? 0.0,
+              'changedAt': (r['changed_at'] as String?) ?? '',
+            })
+        .toList();
+
+    final custom = ShopCustomizationService.instance;
+    final payload = <String, dynamic>{
+      'shopCode': shopCode,
+      'shopName': custom.shopName,
+      'shopPhone': custom.shopPhone,
+      'shopAddress': custom.shopAddress,
+      'whatsappChannelUrl': custom.whatsappChannelUrl,
+      'updatedAt': DateTime.now().toIso8601String(),
+      'products': productsPayload,
+      'recentChanges': recentChanges,
+    };
+
+    try {
+      await FirebaseFirestore.instance
+          .collection('public_rate_cards')
+          .doc(shopCode)
+          .set(payload);
+      return true;
+    } catch (e) {
+      debugPrint('Error publishing public rate card: $e');
+      return false;
+    }
+  }
+
   Future<void> deleteProductFromCloud(String cloudId) async {
     if (_currentShop == null || cloudId.isEmpty || !canManageProducts) return;
     if (!_isFirebaseAvailable) {

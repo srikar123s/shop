@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Live Shop Rate Card</title>
+  <style>
+    :root {
+      --teal: #0f766e;
+      --teal-dark: #115e59;
+      --teal-soft: #f0fdfa;
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --up: #b91c1c;
+      --down: #047857;
+      --amber: #b45309;
+      --amber-bg: #fef3c7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      -webkit-font-smoothing: antialiased;
+    }
+    .header {
+      background: linear-gradient(135deg, var(--teal), var(--teal-dark));
+      color: #fff;
+      padding: 18px 16px 20px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.12);
+    }
+    .header-inner {
+      max-width: 760px;
+      margin: 0 auto;
+    }
+    .shop-name {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 800;
+    }
+    .shop-meta {
+      margin-top: 4px;
+      font-size: 12.5px;
+      opacity: 0.92;
+      line-height: 1.4;
+    }
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+    }
+    .btn-wa { background: #22c55e; color: #fff; }
+    .btn-call { background: rgba(255,255,255,0.18); color: #fff; border: 1px solid rgba(255,255,255,0.3); }
+    .container {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 14px 14px 48px;
+    }
+    .search-box {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      font-size: 14px;
+      outline: none;
+      margin-bottom: 10px;
+    }
+    .search-box:focus { border-color: var(--teal); }
+    .chips {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 8px;
+      margin-bottom: 10px;
+    }
+    .chip {
+      white-space: nowrap;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .chip.active {
+      background: var(--teal);
+      border-color: var(--teal);
+      color: #fff;
+    }
+    .changes-card {
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      border-radius: 14px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+    }
+    .changes-title {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: #92400e;
+      margin: 0 0 8px;
+    }
+    .change-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 0;
+      border-top: 1px dashed #fde68a;
+      font-size: 13px;
+    }
+    .change-row:first-of-type { border-top: none; }
+    .badge-up { color: var(--up); font-weight: 800; }
+    .badge-down { color: var(--down); font-weight: 800; }
+    .product-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+    }
+    .product-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .product-name {
+      font-size: 15px;
+      font-weight: 800;
+      margin: 0;
+    }
+    .product-cat {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .badge-recent {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--amber-bg);
+      color: var(--amber);
+      white-space: nowrap;
+    }
+    .variant-list {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .variant-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 7px 10px;
+      font-size: 13px;
+    }
+    .variant-price {
+      font-weight: 800;
+      color: var(--teal);
+    }
+    .state-box {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 28px 18px;
+      text-align: center;
+      color: var(--muted);
+      margin-top: 20px;
+    }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="header-inner">
+      <h1 class="shop-name" id="shopName">Live Rate Card</h1>
+      <div class="shop-meta" id="shopMeta">Loading latest rates...</div>
+      <div class="header-actions" id="headerActions"></div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="changesWrap"></div>
+    <input id="searchInput" class="search-box" type="search" placeholder="Search product or category..." style="display:none;" />
+    <div id="categoryChips" class="chips"></div>
+    <div id="productsList">
+      <div class="state-box">Fetching latest shop prices...</div>
+    </div>
+  </main>
+
+  <script>
+    const PROJECT_ID = 'shop-992c9';
+
+    function decodeFirestoreValue(v) {
+      if (!v || typeof v !== 'object') return null;
+      if ('stringValue' in v) return v.stringValue;
+      if ('integerValue' in v) return Number(v.integerValue);
+      if ('doubleValue' in v) return Number(v.doubleValue);
+      if ('booleanValue' in v) return Boolean(v.booleanValue);
+      if ('nullValue' in v) return null;
+      if ('timestampValue' in v) return v.timestampValue;
+      if ('arrayValue' in v) return (v.arrayValue.values || []).map(decodeFirestoreValue);
+      if ('mapValue' in v) {
+        const out = {};
+        const fields = v.mapValue.fields || {};
+        for (const k of Object.keys(fields)) out[k] = decodeFirestoreValue(fields[k]);
+        return out;
+      }
+      return null;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+    }
+
+    function formatInr(n) {
+      const val = Number(n || 0);
+      return '₹ ' + val.toLocaleString('en-IN', { minimumFractionDigits: val % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 });
+    }
+
+    function getShopCode() {
+      const params = new URLSearchParams(window.location.search);
+      const q = (params.get('shop') || '').trim();
+      if (q) return q;
+      const pathParts = window.location.pathname.split('/').filter(Boolean);
+      if (pathParts.length > 0 && pathParts[pathParts.length - 1] !== 'rates') {
+        return pathParts[pathParts.length - 1];
+      }
+      return '';
+    }
+
+    let allProducts = [];
+    let selectedCategory = 'All';
+
+    function renderProducts() {
+      const q = (document.getElementById('searchInput').value || '').trim().toLowerCase();
+      const filtered = allProducts.filter((p) => {
+        const catOk = selectedCategory === 'All' || p.category === selectedCategory;
+        const qOk = !q ||
+          (p.name || '').toLowerCase().includes(q) ||
+          (p.category || '').toLowerCase().includes(q);
+        return catOk && qOk;
+      });
+      const container = document.getElementById('productsList');
+      if (filtered.length === 0) {
+        container.innerHTML = '<div class="state-box">No matching products found.</div>';
+        return;
+      }
+      const nowMs = Date.now();
+      container.innerHTML = filtered.map((p) => {
+        const updatedMs = Date.parse(p.priceUpdatedAt || '');
+        const isRecent = Number.isFinite(updatedMs) && (nowMs - updatedMs) <= 72 * 3600 * 1000;
+        const variantsHtml = (p.variants || []).map((v) => `
+          <div class="variant-row">
+            <span>${escapeHtml(v.label)}</span>
+            <span class="variant-price">${escapeHtml(formatInr(v.price))} / ${escapeHtml(p.unit || 'pcs')}</span>
+          </div>
+        `).join('');
+        return `
+          <div class="product-card">
+            <div class="product-head">
+              <div>
+                <h2 class="product-name">${escapeHtml(p.name)}</h2>
+                <div class="product-cat">${escapeHtml(p.category)} • Unit: ${escapeHtml(p.unit || 'pcs')}</div>
+              </div>
+              ${isRecent ? '<span class="badge-recent">Updated Recently</span>' : ''}
+            </div>
+            <div class="variant-list">${variantsHtml}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function init() {
+      const shopCode = getShopCode();
+      const productsEl = document.getElementById('productsList');
+      if (!shopCode) {
+        document.getElementById('shopMeta').textContent = 'Missing ?shop=CODE in link.';
+        productsEl.innerHTML = '<div class="state-box">Ask the shop owner for their Live Rate Card link or QR code.</div>';
+        return;
+      }
+
+      const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/public_rate_cards/${encodeURIComponent(shopCode)}`;
+      try {
+        const resp = await fetch(url);
+        if (!resp.ok) {
+          throw new Error(resp.status === 404 ? 'Rate card not published yet.' : `HTTP ${resp.status}`);
+        }
+        const doc = await resp.json();
+        const data = {};
+        const fields = doc.fields || {};
+        for (const k of Object.keys(fields)) data[k] = decodeFirestoreValue(fields[k]);
+
+        document.title = `${data.shopName || 'Shop'} — Live Rate Card`;
+        document.getElementById('shopName').textContent = data.shopName || 'Live Rate Card';
+
+        const metaParts = [];
+        if (data.shopAddress) metaParts.push(data.shopAddress);
+        if (data.updatedAt) {
+          const dt = new Date(data.updatedAt);
+          if (!Number.isNaN(dt.getTime())) {
+            metaParts.push('Updated: ' + dt.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }));
+          }
+        }
+        document.getElementById('shopMeta').textContent = metaParts.join(' • ') || `Shop Code: ${shopCode}`;
+
+        const actions = [];
+        if (data.whatsappChannelUrl) {
+          actions.push(`<a class="btn btn-wa" href="${escapeHtml(data.whatsappChannelUrl)}" target="_blank" rel="noopener">Join WhatsApp Rate Channel</a>`);
+        }
+        if (data.shopPhone) {
+          actions.push(`<a class="btn btn-call" href="tel:${escapeHtml(data.shopPhone)}">Call ${escapeHtml(data.shopPhone)}</a>`);
+        }
+        document.getElementById('headerActions').innerHTML = actions.join('');
+
+        const changes = Array.isArray(data.recentChanges) ? data.recentChanges : [];
+        if (changes.length > 0) {
+          document.getElementById('changesWrap').innerHTML = `
+            <section class="changes-card">
+              <h3 class="changes-title">Recent Rate Changes (Last 7 Days)</h3>
+              ${changes.slice(0, 12).map((c) => {
+                const up = Number(c.newPrice) > Number(c.oldPrice);
+                const variant = c.variantLabel && c.variantLabel !== 'Standard' ? ` (${c.variantLabel})` : '';
+                return `
+                  <div class="change-row">
+                    <div><strong>${escapeHtml(c.productName)}${escapeHtml(variant)}</strong></div>
+                    <div class="${up ? 'badge-up' : 'badge-down'}">
+                      ${escapeHtml(formatInr(c.oldPrice))} → ${escapeHtml(formatInr(c.newPrice))} ${up ? '↑' : '↓'}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </section>
+          `;
+        }
+
+        allProducts = Array.isArray(data.products) ? data.products : [];
+        const cats = ['All', ...new Set(allProducts.map((p) => p.category).filter(Boolean))];
+        const searchInput = document.getElementById('searchInput');
+        searchInput.style.display = 'block';
+        searchInput.addEventListener('input', renderProducts);
+
+        const chipsEl = document.getElementById('categoryChips');
+        chipsEl.innerHTML = cats.map((c) =>
+          `<button class="chip ${c === selectedCategory ? 'active' : ''}" data-cat="${escapeHtml(c)}">${escapeHtml(c)}</button>`
+        ).join('');
+        chipsEl.addEventListener('click', (e) => {
+          const btn = e.target.closest('button[data-cat]');
+          if (!btn) return;
+          selectedCategory = btn.getAttribute('data-cat');
+          for (const el of chipsEl.querySelectorAll('.chip')) {
+            el.classList.toggle('active', el.getAttribute('data-cat') === selectedCategory);
+          }
+          renderProducts();
+        });
+
+        renderProducts();
+      } catch (err) {
+        document.getElementById('shopMeta').textContent = `Shop Code: ${shopCode}`;
+        productsEl.innerHTML = `<div class="state-box">Unable to load live rates (${escapeHtml(err.message)}).<br/>Ask the owner to tap "Publish Live Rate Card" in the app.</div>`;
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>

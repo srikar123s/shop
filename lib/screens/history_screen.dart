@@ -12,6 +12,7 @@ import 'package:shop/screens/order_details_screen.dart';
 import 'package:shop/services/backup_service.dart';
 import 'package:shop/services/shop_customization_service.dart';
 import 'package:shop/services/shop_sync_service.dart';
+import 'package:shop/services/top_notification_service.dart';
 import 'package:shop/services/voice_search_service.dart';
 
 enum HistoryFilter { all, today, pending, partial, completed, customDate }
@@ -376,11 +377,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
             onPressed: () async {
               final path = await widget.backupService.createBackup();
               if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('${s.t('backupCreatedAt')} $path'),
-                  duration: const Duration(seconds: 3),
-                ),
+              TopNotificationService.showTopNotification(
+                context: context,
+                message: '${s.t('backupCreatedAt')} $path',
               );
             },
             icon: const Icon(Icons.backup_outlined),
@@ -393,11 +392,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
               if (restored) {
                 await _load();
                 if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(s.t('restoreComplete')),
-                    duration: const Duration(seconds: 3),
-                  ),
+                TopNotificationService.showTopNotification(
+                  context: context,
+                  message: s.t('restoreComplete'),
                 );
               }
             },

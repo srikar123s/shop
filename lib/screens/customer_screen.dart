@@ -11,6 +11,7 @@ import 'package:shop/repositories/order_repository.dart';
 import 'package:shop/repositories/product_repository.dart';
 import 'package:shop/screens/product_selection_screen.dart';
 import 'package:shop/services/excel_customer_service.dart';
+import 'package:shop/services/top_notification_service.dart';
 import 'package:shop/services/voice_search_service.dart';
 import 'package:shop/widgets/customer_import_dialog.dart';
 import 'package:shop/widgets/large_action_button.dart';
@@ -127,10 +128,11 @@ class _CustomerScreenState extends State<CustomerScreen> {
       if (!mounted) return;
 
       if (parsedList.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('No valid customers found in file. Please ensure shop/customer names are present.'),
-          ),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message:
+              'No valid customers found in file. Please ensure shop/customer names are present.',
+          isError: true,
         );
         return;
       }
@@ -143,11 +145,10 @@ class _CustomerScreenState extends State<CustomerScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Failed to read file: $e'),
-          backgroundColor: Colors.red,
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Failed to read file: $e',
+        isError: true,
       );
     }
   }
@@ -210,18 +211,20 @@ class _CustomerScreenState extends State<CustomerScreen> {
               onPressed: () async {
                 final name = nameCtrl.text.trim();
                 if (name.isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Customer Name is required.')),
+                  TopNotificationService.showTopNotification(
+                    context: context,
+                    message: 'Customer Name is required.',
+                    isError: true,
                   );
                   return;
                 }
                 final phone = phoneCtrl.text.trim();
                 final cleanP = phone.replaceAll(RegExp(r'[^0-9]'), '');
                 if (cleanP.length < 6) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                        content: Text(
-                            'Phone Number is compulsory (minimum 6 digits).')),
+                  TopNotificationService.showTopNotification(
+                    context: context,
+                    message: 'Phone Number is compulsory (minimum 6 digits).',
+                    isError: true,
                   );
                   return;
                 }
@@ -229,21 +232,21 @@ class _CustomerScreenState extends State<CustomerScreen> {
                     await widget.customerRepository.findByPhone(cleanP);
                 if (!context.mounted) return;
                 if (existingByPhone != null) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                          'Phone number $cleanP is already registered to "${existingByPhone.name}". Phone number must be unique.'),
-                      backgroundColor: Colors.red.shade700,
-                    ),
+                  TopNotificationService.showTopNotification(
+                    context: context,
+                    message:
+                        'Phone number $cleanP is already registered to "${existingByPhone.name}". Phone number must be unique.',
+                    isError: true,
                   );
                   return;
                 }
                 final address = addressCtrl.text.trim();
                 if (address.isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                        content: Text(
-                            'Location / Address is compulsory to create customer.')),
+                  TopNotificationService.showTopNotification(
+                    context: context,
+                    message:
+                        'Location / Address is compulsory to create customer.',
+                    isError: true,
                   );
                   return;
                 }
@@ -345,12 +348,11 @@ class _CustomerScreenState extends State<CustomerScreen> {
                   final existingCust = await widget.customerRepository.findByPhone(cleanPhone);
                   if (!context.mounted) return;
                   if (existingCust != null && existingCust.id != customer.id) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                            'Phone number already belongs to "${existingCust.name}". Phone number must be unique.'),
-                        backgroundColor: Colors.red.shade700,
-                      ),
+                    TopNotificationService.showTopNotification(
+                      context: context,
+                      message:
+                          'Phone number already belongs to "${existingCust.name}". Phone number must be unique.',
+                      isError: true,
                     );
                     return;
                   }
@@ -387,11 +389,9 @@ class _CustomerScreenState extends State<CustomerScreen> {
         _selected = await widget.customerRepository.getCustomerById(customer.id!);
       }
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Customer details updated.'),
-            duration: Duration(seconds: 3),
-          ),
+        TopNotificationService.showTopNotification(
+          context: context,
+          message: 'Customer details updated.',
         );
       }
     }
@@ -427,21 +427,18 @@ class _CustomerScreenState extends State<CustomerScreen> {
         }
         await _loadCustomers();
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('${customer.name} deleted.'),
-              duration: const Duration(seconds: 3),
-            ),
+          TopNotificationService.showTopNotification(
+            context: context,
+            message: '${customer.name} deleted.',
           );
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(e.toString().replaceFirst('Exception: ', '')),
-              backgroundColor: Colors.red.shade700,
-              duration: const Duration(seconds: 4),
-            ),
+          TopNotificationService.showTopNotification(
+            context: context,
+            message: e.toString().replaceFirst('Exception: ', ''),
+            duration: const Duration(seconds: 4),
+            isError: true,
           );
         }
       }
@@ -454,11 +451,10 @@ class _CustomerScreenState extends State<CustomerScreen> {
     if (!mounted) return;
     if (status != PermissionStatus.granted &&
         status != PermissionStatus.limited) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Contacts permission is needed to choose a customer.'),
-          duration: Duration(seconds: 3),
-        ),
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Contacts permission is needed to choose a customer.',
+        isError: true,
       );
       return;
     }
@@ -474,11 +470,9 @@ class _CustomerScreenState extends State<CustomerScreen> {
       _contactsEnabled = true;
       _contactsLoading = false;
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('${contacts.length} contacts loaded'),
-        duration: const Duration(seconds: 3),
-      ),
+    TopNotificationService.showTopNotification(
+      context: context,
+      message: '${contacts.length} contacts loaded',
     );
   }
 
@@ -540,9 +534,10 @@ class _CustomerScreenState extends State<CustomerScreen> {
                 final p =
                     phoneCtrl.text.replaceAll(RegExp(r'[^0-9]'), '').trim();
                 if (p.length < 6) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                    const SnackBar(
-                        content: Text('Please enter at least 6 digits')),
+                  TopNotificationService.showTopNotification(
+                    context: ctx,
+                    message: 'Please enter at least 6 digits',
+                    isError: true,
                   );
                   return;
                 }
@@ -566,10 +561,10 @@ class _CustomerScreenState extends State<CustomerScreen> {
     setState(() => _selected = customer);
     await _loadCustomers();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text('${s.t('customer')} ${customer.name} selected'),
-      duration: const Duration(seconds: 3),
-    ));
+    TopNotificationService.showTopNotification(
+      context: context,
+      message: '${s.t('customer')} ${customer.name} selected',
+    );
 
   }
 
@@ -643,18 +638,20 @@ class _CustomerScreenState extends State<CustomerScreen> {
                 onPressed: () async {
                   final n = nameCtrl.text.trim();
                   if (n.isEmpty) {
-                    ScaffoldMessenger.of(ctx).showSnackBar(
-                      const SnackBar(content: Text('Customer name is required.')),
+                    TopNotificationService.showTopNotification(
+                      context: ctx,
+                      message: 'Customer name is required.',
+                      isError: true,
                     );
                     return;
                   }
                   final p = phoneCtrl.text.trim();
                   final digits = p.replaceAll(RegExp(r'[^0-9]'), '');
                   if (digits.length < 6) {
-                    ScaffoldMessenger.of(ctx).showSnackBar(
-                      const SnackBar(
-                          content: Text(
-                              'Phone number is compulsory (minimum 6 digits).')),
+                    TopNotificationService.showTopNotification(
+                      context: ctx,
+                      message: 'Phone number is compulsory (minimum 6 digits).',
+                      isError: true,
                     );
                     return;
                   }
@@ -663,21 +660,21 @@ class _CustomerScreenState extends State<CustomerScreen> {
                       await widget.customerRepository.findByPhone(digits);
                   if (!ctx.mounted) return;
                   if (match != null && match.id != customer.id) {
-                    ScaffoldMessenger.of(ctx).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                            'Phone number already belongs to "${match.name}". Phone number must be unique.'),
-                        backgroundColor: Colors.red.shade700,
-                      ),
+                    TopNotificationService.showTopNotification(
+                      context: ctx,
+                      message:
+                          'Phone number already belongs to "${match.name}". Phone number must be unique.',
+                      isError: true,
                     );
                     return;
                   }
                   final addr = addressCtrl.text.trim();
                   if (addr.isEmpty) {
-                    ScaffoldMessenger.of(ctx).showSnackBar(
-                      const SnackBar(
-                          content: Text(
-                              'Location / Address is compulsory to create order.')),
+                    TopNotificationService.showTopNotification(
+                      context: ctx,
+                      message:
+                          'Location / Address is compulsory to create order.',
+                      isError: true,
                     );
                     return;
                   }

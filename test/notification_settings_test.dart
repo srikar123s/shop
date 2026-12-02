@@ -114,5 +114,66 @@ void main() {
       await notif.setPriceCautionEnabled(false);
       expect(await notif.isPriceCautionEnabled(), isFalse);
     });
+
+    test('New custom notifications (Khata, Credit Limit, Driver, Unpriced, Backup, Custom Reminders) persist and sync', () async {
+      final notif = AppNotificationService.instance;
+
+      expect(await notif.isKhataOverdueEnabled(), isTrue);
+      expect(await notif.getKhataOverdueDays(), 30);
+      expect(await notif.isCreditLimitAlertEnabled(), isTrue);
+      expect(await notif.isDriverPayoutEnabled(), isTrue);
+      expect(await notif.getDriverPayoutDay(), 0);
+      expect(await notif.isUnpricedItemsEnabled(), isTrue);
+      expect(await notif.isOrderPaymentPushEnabled(), isTrue);
+      expect(await notif.isBackupReminderEnabled(), isTrue);
+      expect(await notif.getBackupReminderDays(), 7);
+      expect(await notif.getCustomReminders(), isEmpty);
+
+      await notif.setKhataOverdueDays(45);
+      await notif.setKhataOverdueTime(const TimeOfDay(hour: 10, minute: 30));
+      await notif.setCreditLimitAlertEnabled(false);
+      await notif.setDriverPayoutDay(6);
+      await notif.setDriverPayoutTime(const TimeOfDay(hour: 19, minute: 45));
+      await notif.setUnpricedItemsTime(const TimeOfDay(hour: 18, minute: 15));
+      await notif.setOrderPaymentPushEnabled(false);
+      await notif.setBackupReminderDays(3);
+      await notif.setCustomReminders([
+        const CustomReminderItem(
+          id: 101,
+          title: 'Order Cement',
+          note: 'Call distributor',
+          hour: 9,
+          minute: 15,
+          weekdays: [1, 4],
+          enabled: true,
+        ),
+      ]);
+
+      final exported = await notif.exportNotificationSettingsMap();
+      expect(exported['khata_overdue_days'], 45);
+      expect(exported['khata_overdue_time'], '10:30');
+      expect(exported['credit_limit_alert_enabled'], isFalse);
+      expect(exported['driver_payout_day'], 6);
+      expect(exported['driver_payout_time'], '19:45');
+      expect(exported['unpriced_items_time'], '18:15');
+      expect(exported['order_payment_push_enabled'], isFalse);
+      expect(exported['backup_reminder_days'], 3);
+      expect((exported['custom_reminders'] as List).length, 1);
+
+      SharedPreferences.setMockInitialValues({});
+      await notif.applyCloudNotificationSettings(exported);
+
+      expect(await notif.getKhataOverdueDays(), 45);
+      expect((await notif.getKhataOverdueTime()).minute, 30);
+      expect(await notif.isCreditLimitAlertEnabled(), isFalse);
+      expect(await notif.getDriverPayoutDay(), 6);
+      expect((await notif.getUnpricedItemsTime()).hour, 18);
+      expect(await notif.isOrderPaymentPushEnabled(), isFalse);
+      expect(await notif.getBackupReminderDays(), 3);
+      final reminders = await notif.getCustomReminders();
+      expect(reminders.length, 1);
+      expect(reminders.first.title, 'Order Cement');
+      expect(reminders.first.weekdays, [1, 4]);
+    });
   });
 }
