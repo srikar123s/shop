@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:shop/database/database_helper.dart';
+import 'package:shop/models/customer_rate_history.dart';
 import 'package:shop/models/order.dart';
 import 'package:shop/services/shop_sync_service.dart';
 import 'package:sqflite/sqflite.dart';
@@ -383,14 +384,12 @@ class OrderRepository {
     return summaries;
   }
 
-  Future<List<OrderSummary>> getCustomerOrderSummaries(
+  ({String whereSql, List<Object?> args, String? cleanPhone, String? lowerName})
+      _buildCustomerMatchPredicate(
     int customerId, {
     String? customerName,
     String? customerPhone,
-    int? limit,
-    int? offset,
-  }) async {
-    final db = await _databaseHelper.database;
+  }) {
     final cleanPhone =
         customerPhone?.replaceAll(RegExp(r'[^0-9+]'), '').trim();
     final lowerName = customerName?.trim().toLowerCase();
@@ -409,31 +408,248 @@ class OrderRepository {
       args.add(lowerName);
     }
 
+    return (
+      whereSql: '(${clauses.join(' OR ')})',
+      args: args,
+      cleanPhone: cleanPhone,
+      lowerName: lowerName,
+    );
+  }
+
+  bool _matchesCustomerOrderRow(
+    Map<String, Object?> row, {
+    required int customerId,
+    String? cleanPhone,
+    String? lowerName,
+  }) {
+    if ((row['customer_id'] as int) == customerId) return true;
+    final rowPhone = (row['customer_phone'] as String?)
+        ?.replaceAll(RegExp(r'[^0-9+]'), '')
+        .trim();
+    if (cleanPhone != null &&
+        cleanPhone.isNotEmpty &&
+        rowPhone != null &&
+        rowPhone.isNotEmpty) {
+      return rowPhone == cleanPhone;
+    }
+    if (lowerName != null &&
+        lowerName.isNotEmpty &&
+        ((row['customer_name_snapshot'] as String?)?.trim().toLowerCase() ==
+            lowerName)) {
+      return cleanPhone == null ||
+          cleanPhone.isEmpty ||
+          rowPhone == null ||
+          rowPhone.isEmpty ||
+          rowPhone == cleanPhone;
+    }
+    return false;
+  }
+
+  /// Loads each product/variant's most recent completed unit rate for [customerId].
+  ///
+  /// Scans all completed/closed non-deleted orders newest-first so items only
+  /// present in older bills still resolve to their respective latest completed rate,
+  /// while different variants maintain separate histories.
+  Future<CustomerRateHistory> getCustomerLastCompletedRates(
+    int customerId, {
+    String? customerName,
+    String? customerPhone,
+  }) async {
+    final db = await _databaseHelper.database;
+    final pred = _buildCustomerMatchPredicate(
+      customerId,
+      customerName: customerName,
+      customerPhone: customerPhone,
+    );
+
+    final candidateOrders = await db.rawQuery('''
+      SELECT o.id, o.order_number, o.customer_id, o.customer_name_snapshot,
+             o.customer_phone, o.created_at
+      FROM orders o
+      WHERE o.deleted_at IS NULL
+        AND LOWER(o.status) IN ('completed', 'closed')
+        AND ${pred.whereSql}
+      ORDER BY o.created_at DESC, COALESCE(o.order_number, o.id) DESC, o.id DESC
+    ''', pred.args);
+
+    final matchingOrders = candidateOrders
+        .where(
+          (row) => _matchesCustomerOrderRow(
+            row,
+            customerId: customerId,
+            cleanPhone: pred.cleanPhone,
+            lowerName: pred.lowerName,
+          ),
+        )
+        .toList();
+    if (matchingOrders.isEmpty) return CustomerRateHistory.empty;
+
+    final orderIds = matchingOrders
+        .map((r) => (r['id'] as num?)?.toInt())
+        .whereType<int>()
+        .toList();
+    if (orderIds.isEmpty) return CustomerRateHistory.empty;
+
+    final itemsByOrderId = <int, List<Map<String, Object?>>>{};
+    final qualifyingItemIds = <int>[];
+    final snapshotOptionsByItemId = <int, Map<String, String>>{};
+
+    for (var i = 0; i < orderIds.length; i += 400) {
+      final chunk = orderIds.sublist(
+        i,
+        i + 400 > orderIds.length ? orderIds.length : i + 400,
+      );
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final itemRows = await db.rawQuery('''
+        SELECT id, order_id, product_id, item_name, unit,
+               quantity_given, unit_price, product_snapshot
+        FROM order_items
+        WHERE order_id IN ($placeholders)
+        ORDER BY id DESC
+      ''', chunk);
+
+      for (final row in itemRows) {
+        final qtyGiven = (row['quantity_given'] as num?)?.toDouble() ?? 0.0;
+        if (qtyGiven <= 0) continue;
+        final unitPrice = _extractRowUnitPrice(row);
+        if (unitPrice <= 0) continue;
+
+        final oid = (row['order_id'] as num?)?.toInt();
+        final itemId = (row['id'] as num?)?.toInt();
+        if (oid == null || itemId == null) continue;
+
+        itemsByOrderId.putIfAbsent(oid, () => []).add(row);
+        qualifyingItemIds.add(itemId);
+
+        final snapRaw = row['product_snapshot'] as String?;
+        if (snapRaw != null && snapRaw.isNotEmpty) {
+          try {
+            final snapMap = jsonDecode(snapRaw);
+            if (snapMap is Map && snapMap['options'] is Map) {
+              final opts = <String, String>{};
+              for (final e in (snapMap['options'] as Map).entries) {
+                final k = e.key.toString().trim();
+                final v = e.value?.toString().trim() ?? '';
+                if (k.isNotEmpty && v.isNotEmpty) {
+                  opts[k] = v;
+                }
+              }
+              if (opts.isNotEmpty) {
+                snapshotOptionsByItemId[itemId] = opts;
+              }
+            }
+          } catch (_) {}
+        }
+      }
+    }
+
+    if (qualifyingItemIds.isEmpty) return CustomerRateHistory.empty;
+
+    final optionsByItemId = <int, Map<String, String>>{};
+    for (var i = 0; i < qualifyingItemIds.length; i += 400) {
+      final chunk = qualifyingItemIds.sublist(
+        i,
+        i + 400 > qualifyingItemIds.length
+            ? qualifyingItemIds.length
+            : i + 400,
+      );
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final optRows = await db.rawQuery(
+        'SELECT order_item_id, option_name, option_value '
+        'FROM order_item_options '
+        'WHERE order_item_id IN ($placeholders) '
+        'ORDER BY id ASC',
+        chunk,
+      );
+      for (final opt in optRows) {
+        final itemId = (opt['order_item_id'] as num?)?.toInt();
+        final name = (opt['option_name'] as String?)?.trim() ?? '';
+        final value = (opt['option_value'] as String?)?.trim() ?? '';
+        if (itemId != null && name.isNotEmpty && value.isNotEmpty) {
+          optionsByItemId.putIfAbsent(itemId, () => <String, String>{})[name] =
+              value;
+        }
+      }
+    }
+
+    final entries = <CustomerRateEntry>[];
+    for (final orderRow in matchingOrders) {
+      final orderId = (orderRow['id'] as num?)?.toInt();
+      if (orderId == null) continue;
+      final itemRows = itemsByOrderId[orderId];
+      if (itemRows == null || itemRows.isEmpty) continue;
+
+      final orderNumber = (orderRow['order_number'] as num?)?.toInt();
+      final orderDate =
+          DateTime.tryParse(orderRow['created_at'] as String? ?? '') ??
+              DateTime.now();
+
+      for (final itemRow in itemRows) {
+        final itemId = (itemRow['id'] as num?)?.toInt();
+        if (itemId == null) continue;
+        final unitPrice = _extractRowUnitPrice(itemRow);
+        if (unitPrice <= 0) continue;
+        final unit = (itemRow['unit'] as String?) ?? '';
+        final options = optionsByItemId[itemId] ??
+            snapshotOptionsByItemId[itemId] ??
+            const <String, String>{};
+
+        entries.add(
+          CustomerRateEntry(
+            productId: (itemRow['product_id'] as num?)?.toInt(),
+            itemName: (itemRow['item_name'] as String?) ?? '',
+            unit: unit,
+            options: options,
+            rate: CustomerLastRate(
+              unitPrice: unitPrice,
+              orderDate: orderDate,
+              unit: unit,
+              orderId: orderId,
+              orderNumber: orderNumber,
+            ),
+          ),
+        );
+      }
+    }
+
+    return CustomerRateHistory.fromEntriesNewestFirst(entries);
+  }
+
+  Future<List<OrderSummary>> getCustomerOrderSummaries(
+    int customerId, {
+    String? customerName,
+    String? customerPhone,
+    int? limit,
+    int? offset,
+  }) async {
+    final db = await _databaseHelper.database;
+    final pred = _buildCustomerMatchPredicate(
+      customerId,
+      customerName: customerName,
+      customerPhone: customerPhone,
+    );
+
     final limitSql = limit != null ? 'LIMIT $limit' : '';
     final offsetSql = (limit != null && offset != null) ? 'OFFSET $offset' : '';
     final candidateRows = await db.rawQuery('''
       SELECT o.*, c.address as customer_address
       FROM orders o
       LEFT JOIN customers c ON o.customer_id = c.id
-      WHERE o.deleted_at IS NULL AND (${clauses.join(' OR ')})
+      WHERE o.deleted_at IS NULL AND ${pred.whereSql}
       ORDER BY o.created_at DESC
       $limitSql $offsetSql
-    ''', args);
+    ''', pred.args);
 
-    final filteredRows = candidateRows.where((row) {
-      if ((row['customer_id'] as int) == customerId) return true;
-      final rowPhone =
-          (row['customer_phone'] as String?)?.replaceAll(RegExp(r'[^0-9+]'), '').trim();
-      if (cleanPhone != null && cleanPhone.isNotEmpty && rowPhone != null && rowPhone.isNotEmpty) {
-        return rowPhone == cleanPhone;
-      }
-      if (lowerName != null &&
-          lowerName.isNotEmpty &&
-          ((row['customer_name_snapshot'] as String?)?.trim().toLowerCase() == lowerName)) {
-        return cleanPhone == null || cleanPhone.isEmpty || rowPhone == null || rowPhone.isEmpty || rowPhone == cleanPhone;
-      }
-      return false;
-    }).toList();
+    final filteredRows = candidateRows
+        .where(
+          (row) => _matchesCustomerOrderRow(
+            row,
+            customerId: customerId,
+            cleanPhone: pred.cleanPhone,
+            lowerName: pred.lowerName,
+          ),
+        )
+        .toList();
 
     return _buildOrderSummariesFromRows(db, filteredRows);
   }

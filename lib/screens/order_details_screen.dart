@@ -6,7 +6,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:shop/l10n/app_localizations.dart';
+import 'package:shop/models/customer_rate_history.dart';
 import 'package:shop/models/order.dart';
+import 'package:shop/models/product.dart';
 import 'package:shop/repositories/order_repository.dart';
 import 'package:shop/repositories/customer_repository.dart';
 import 'package:shop/repositories/product_repository.dart';
@@ -19,6 +21,7 @@ import 'package:shop/services/shop_sync_service.dart';
 import 'package:shop/services/shop_customization_service.dart';
 import 'package:shop/services/top_notification_service.dart';
 
+import 'package:shop/widgets/customer_rate_badge.dart';
 import 'package:shop/widgets/large_action_button.dart';
 import 'package:shop/widgets/order_fulfillment_widgets.dart';
 
@@ -49,6 +52,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   final ScrollController _scrollController = ScrollController();
   double _customerAdvanceBalance = 0.0;
   Timer? _autoSaveTimer;
+  CustomerRateHistory _customerRateHistory = CustomerRateHistory.empty;
+  final Map<int, Product> _productsById = <int, Product>{};
+  final Map<String, Product> _productsByName = <String, Product>{};
 
   void _autoSaveFulfillment() {
     if (_details == null) return;
@@ -109,10 +115,24 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         await widget.orderRepository.getOrderDetails(widget.orderId);
     final seq = await DatabaseHelper.instance.getCustomerBillSequence(widget.orderId);
     double advBalance = 0.0;
+    CustomerRateHistory rateHistory = CustomerRateHistory.empty;
+    List<Product> catalogProducts = const <Product>[];
     if (details != null) {
       final netBal = await DatabaseHelper.instance.getCustomerKhataBalance(details.order.customerId);
       if (netBal < -0.01) {
         advBalance = -netBal;
+      }
+      if (details.order.status != OrderStatus.completed &&
+          details.order.status != OrderStatus.closed) {
+        try {
+          rateHistory =
+              await widget.orderRepository.getCustomerLastCompletedRates(
+            details.order.customerId,
+            customerName: details.order.customerNameSnapshot,
+            customerPhone: details.order.customerPhone,
+          );
+          catalogProducts = await widget.productRepository.getAllProducts();
+        } catch (_) {}
       }
     }
     if (!mounted) return;
@@ -136,6 +156,18 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       _details = details;
       _customerBillNumber = seq;
       _customerAdvanceBalance = advBalance;
+      if (details != null &&
+          details.order.status != OrderStatus.completed &&
+          details.order.status != OrderStatus.closed) {
+        _customerRateHistory = rateHistory;
+        _productsById.clear();
+        _productsByName.clear();
+        for (final p in catalogProducts) {
+          if (p.id != null) _productsById[p.id!] = p;
+          final lower = p.name.trim().toLowerCase();
+          if (lower.isNotEmpty) _productsByName[lower] = p;
+        }
+      }
       _loading = false;
     });
     if (prevOffset != null) {
@@ -2483,6 +2515,61 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                 ),
                             ],
                           ),
+
+                          if (order.status != OrderStatus.completed &&
+                              order.status != OrderStatus.closed)
+                            Builder(
+                              builder: (context) {
+                                final itemOpts = <String, String>{
+                                  for (final opt in item.options)
+                                    opt.optionName: opt.optionValue,
+                                };
+                                final matchedProd = (item.productId != null
+                                        ? _productsById[item.productId!]
+                                        : null) ??
+                                    _productsByName[
+                                        item.itemName.trim().toLowerCase()];
+                                final catalogMax = matchedProd?.configuration
+                                        .resolveCatalogUnitPrice(
+                                      unit: item.unit,
+                                      options: itemOpts,
+                                    ) ??
+                                    0.0;
+                                final lastRate = _customerRateHistory.findRate(
+                                  productId: item.productId,
+                                  itemName: item.itemName,
+                                  unit: item.unit,
+                                  options: itemOpts,
+                                );
+                                return Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: CustomerRateComparisonChips(
+                                    currentPrice: item.unitPrice,
+                                    catalogMaxPrice: catalogMax,
+                                    lastRate: lastRate,
+                                    showDateOnLast: true,
+                                    onSelectRate:
+                                        ShopSyncService.instance.canChangePrice
+                                            ? (val) {
+                                                final priceCtrl =
+                                                    _itemPriceControllers[
+                                                        item.id ?? index];
+                                                if (priceCtrl != null) {
+                                                  priceCtrl.text = val % 1 == 0
+                                                      ? val.toInt().toString()
+                                                      : val.toStringAsFixed(2);
+                                                }
+                                                setState(() {
+                                                  _details!.items[index] = item
+                                                      .copyWith(unitPrice: val);
+                                                });
+                                                _autoSaveFulfillment();
+                                              }
+                                            : null,
+                                  ),
+                                );
+                              },
+                            ),
 
                           if (order.status != OrderStatus.completed &&
                               order.status != OrderStatus.closed) ...[

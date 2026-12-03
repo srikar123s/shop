@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:shop/l10n/app_localizations.dart';
+import 'package:shop/models/customer_rate_history.dart';
 import 'package:shop/models/order.dart';
 import 'package:shop/models/product.dart';
+import 'package:shop/services/shop_sync_service.dart';
+import 'package:shop/widgets/customer_rate_badge.dart';
 import 'package:shop/widgets/large_action_button.dart';
 import 'package:shop/widgets/quantity_selector.dart';
 
@@ -10,10 +13,12 @@ class ProductOptionsScreen extends StatefulWidget {
     super.key,
     required this.product,
     this.initial,
+    this.customerRateHistory,
   });
 
   final Product product;
   final DraftOrderItem? initial;
+  final CustomerRateHistory? customerRateHistory;
 
   @override
   State<ProductOptionsScreen> createState() => _ProductOptionsScreenState();
@@ -24,8 +29,16 @@ class _ProductOptionsScreenState extends State<ProductOptionsScreen> {
   int _step = 0;
   double _quantity = 1;
   late String _unit;
+  double? _overrideUnitPrice;
+  String? _overrideContext;
 
   List<ProductStep> get _steps => widget.product.configuration.steps;
+
+  String get _currentPriceContext {
+    final sortedKeys = _selected.keys.toList()..sort();
+    final opts = sortedKeys.map((k) => '$k=${_selected[k]}').join('||');
+    return '${_unit.trim().toLowerCase()}|$opts';
+  }
 
   @override
   void initState() {
@@ -41,12 +54,20 @@ class _ProductOptionsScreenState extends State<ProductOptionsScreen> {
         (widget.product.configuration.unitOptions.isNotEmpty
             ? widget.product.configuration.unitOptions.first
             : 'Unit');
+    final initialPrice = widget.initial?.unitPrice;
+    if (initialPrice != null && initialPrice > 0) {
+      _overrideUnitPrice = initialPrice;
+      _overrideContext = _currentPriceContext;
+    }
   }
 
   void _nextStep(String value) {
     final step = _steps[_step];
     setState(() {
       _selected[step.key] = value;
+      if (_overrideContext != _currentPriceContext) {
+        _overrideUnitPrice = null;
+      }
       if (_step < _steps.length - 1) {
         _step += 1;
       } else {
@@ -55,35 +76,32 @@ class _ProductOptionsScreenState extends State<ProductOptionsScreen> {
     });
   }
 
+  double _calculateCatalogMaxPrice() {
+    return widget.product.configuration.resolveCatalogUnitPrice(
+      unit: _unit,
+      options: _selected,
+    );
+  }
+
+  CustomerLastRate? _getCustomerLastRate() {
+    return widget.customerRateHistory?.findRate(
+      productId: widget.product.id,
+      itemName: widget.product.name,
+      unit: _unit,
+      options: _selected,
+    );
+  }
+
   double _calculateUnitPrice() {
-    final config = widget.product.configuration;
-    final defaultUnit = config.defaultUnit;
-    final baseFactor = (defaultUnit != null && defaultUnit.isNotEmpty)
-        ? (config.unitConversions[defaultUnit] ?? 1.0)
-        : 1.0;
-    final currentFactor = config.unitConversions[_unit] ?? 1.0;
-    final factor = currentFactor / (baseFactor <= 0 ? 1.0 : baseFactor);
-
-    final comboKey = _selected.values.where((v) => v.isNotEmpty).join(' • ');
-
-    final comboPrice = comboKey.isNotEmpty
-        ? widget.product.configuration.lookupVariantPrice(comboKey)
-        : null;
-    if (comboPrice != null && comboPrice > 0) {
-      return comboPrice * factor;
+    if (_overrideUnitPrice != null &&
+        _overrideContext == _currentPriceContext) {
+      return _overrideUnitPrice!;
     }
-
-    // Fallback to checking any option value key in variantPrices
-    for (final val in _selected.values) {
-      final valPrice = widget.product.configuration.lookupVariantPrice(val);
-      if (valPrice != null && valPrice > 0) {
-        return valPrice * factor;
-      }
+    final lastRate = _getCustomerLastRate();
+    if (lastRate != null && lastRate.unitPrice > 0) {
+      return lastRate.unitPrice;
     }
-
-    // Fallback to basePrice
-    final basePrice = widget.product.configuration.basePrice;
-    return basePrice > 0 ? basePrice * factor : 0.0;
+    return _calculateCatalogMaxPrice();
   }
 
   @override
@@ -95,6 +113,8 @@ class _ProductOptionsScreenState extends State<ProductOptionsScreen> {
       s.catalog(widget.product.name),
       ..._selected.values.map(s.catalog)
     ];
+    final catalogMaxPrice = _calculateCatalogMaxPrice();
+    final lastRate = _getCustomerLastRate();
     final calculatedUnitPrice = _calculateUnitPrice();
 
     return Scaffold(
@@ -156,6 +176,18 @@ class _ProductOptionsScreenState extends State<ProductOptionsScreen> {
                           fontWeight: FontWeight.bold),
                     ),
                 ],
+              ),
+              const SizedBox(height: 6),
+              CustomerRateComparisonChips(
+                currentPrice: calculatedUnitPrice,
+                catalogMaxPrice: catalogMaxPrice,
+                lastRate: lastRate,
+                onSelectRate: ShopSyncService.instance.canChangePrice
+                    ? (val) => setState(() {
+                          _overrideUnitPrice = val;
+                          _overrideContext = _currentPriceContext;
+                        })
+                    : null,
               ),
               const SizedBox(height: 12),
               QuantitySelector(

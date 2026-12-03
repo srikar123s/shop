@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:shop/l10n/app_localizations.dart';
+import 'package:shop/models/customer_rate_history.dart';
 import 'package:shop/models/order.dart';
 import 'package:shop/models/product.dart';
 import 'package:shop/services/shop_customization_service.dart';
+import 'package:shop/services/shop_sync_service.dart';
+import 'package:shop/widgets/customer_rate_badge.dart';
 import 'package:shop/widgets/quantity_selector.dart';
 
 /// A compact variant matrix used when one product has several sizes, types,
@@ -12,10 +15,12 @@ class BulkProductOptionsScreen extends StatefulWidget {
     super.key,
     required this.product,
     this.existingItems = const <DraftOrderItem>[],
+    this.customerRateHistory,
   });
 
   final Product product;
   final List<DraftOrderItem> existingItems;
+  final CustomerRateHistory? customerRateHistory;
 
   @override
   State<BulkProductOptionsScreen> createState() =>
@@ -63,7 +68,8 @@ class _BulkProductOptionsScreenState extends State<BulkProductOptionsScreen> {
         _itemOptions[key] = options;
         _itemQuantities[key] = (_itemQuantities[key] ?? 0) + item.quantity;
         if (item.unitPrice != null && item.unitPrice! > 0) {
-          _customPrices[key] = item.unitPrice!;
+          final itemUnit = item.unit.isNotEmpty ? item.unit : _unit;
+          _customPrices[_priceMapKey(itemUnit, key)] = item.unitPrice!;
         }
 
         // Restore group selection if group is present
@@ -194,106 +200,75 @@ class _BulkProductOptionsScreenState extends State<BulkProductOptionsScreen> {
     return total;
   }
 
-  String _buildCombinationKey(Map<String, String> options) {
-    final parts = <String>[];
-    for (final step in _steps) {
-      final val = options[step.key];
-      if (val != null && val.isNotEmpty) {
-        parts.add(val);
-      }
-    }
-    return parts.join(' • ');
+  String _priceMapKey(String unit, String optionsKey) =>
+      '${unit.trim().toLowerCase()}|$optionsKey';
+
+  double _getCatalogPriceForOptions(Map<String, String> options) {
+    return widget.product.configuration.resolveCatalogUnitPrice(
+      unit: _unit,
+      options: options,
+    );
+  }
+
+  CustomerLastRate? _getCustomerLastRate(Map<String, String> options) {
+    return widget.customerRateHistory?.findRate(
+      productId: widget.product.id,
+      itemName: widget.product.name,
+      unit: _unit,
+      options: options,
+    );
   }
 
   double _getPriceForOptions(String key, Map<String, String> options) {
-    if (_customPrices.containsKey(key)) {
-      return _customPrices[key]!;
+    final scopedKey = _priceMapKey(_unit, key);
+    if (_customPrices.containsKey(scopedKey)) {
+      return _customPrices[scopedKey]!;
     }
-    final comboKey = _buildCombinationKey(options);
-    final factor = widget.product.configuration.unitConversions[_unit] ?? 1.0;
-    final variantPrices = widget.product.configuration.variantPrices;
-
-    // 1. Direct key match
-    double? configuredPrice = variantPrices[comboKey] ??
-        variantPrices[comboKey.toLowerCase()];
-
-    // 2. Check variant step value
-    if (configuredPrice == null || configuredPrice <= 0) {
-      if (_variantIndex >= 0) {
-        final variantVal = options[_steps[_variantIndex].key];
-        if (variantVal != null && variantVal.isNotEmpty) {
-          configuredPrice = variantPrices[variantVal] ??
-              variantPrices[variantVal.toLowerCase()];
-        }
-      }
+    final lastRate = _getCustomerLastRate(options);
+    if (lastRate != null && lastRate.unitPrice > 0) {
+      return lastRate.unitPrice;
     }
+    return _getCatalogPriceForOptions(options);
+  }
 
-    // 3. Check group step value
-    if (configuredPrice == null || configuredPrice <= 0) {
-      if (_groupIndex != null) {
-        final groupVal = options[_steps[_groupIndex!].key];
-        if (groupVal != null && groupVal.isNotEmpty) {
-          configuredPrice = variantPrices[groupVal] ??
-              variantPrices[groupVal.toLowerCase()];
-        }
-      }
+  void _setPriceOverride(String key, double newPrice) {
+    setState(() {
+      _customPrices[_priceMapKey(_unit, key)] = newPrice;
+    });
+  }
+
+  Widget _buildRateSummaryBlock(String key, Map<String, String> options) {
+    final catalogPrice = _getCatalogPriceForOptions(options);
+    final lastRate = _getCustomerLastRate(options);
+    final effectivePrice = _getPriceForOptions(key, options);
+
+    if (effectivePrice <= 0 && lastRate == null && catalogPrice <= 0) {
+      return const SizedBox.shrink();
     }
 
-    // 4. Case-insensitive & set-based match across option values
-    if (configuredPrice == null || configuredPrice <= 0) {
-      final lowerCombo = comboKey.toLowerCase().trim();
-      final comboPartsSet = lowerCombo
-          .split(RegExp(r'[\+\•\-\:]'))
-          .map((s) => s.trim())
-          .where((s) => s.isNotEmpty)
-          .toSet();
-
-      for (final entry in variantPrices.entries) {
-        final keyLower = entry.key.toLowerCase().trim();
-        if (keyLower == lowerCombo && entry.value > 0) {
-          configuredPrice = entry.value;
-          break;
-        }
-
-        final entrySet = keyLower
-            .split(RegExp(r'[\+\•\-\:]'))
-            .map((s) => s.trim())
-            .where((s) => s.isNotEmpty)
-            .toSet();
-
-        if (comboPartsSet.isNotEmpty &&
-            entrySet.length == comboPartsSet.length &&
-            entrySet.containsAll(comboPartsSet) &&
-            entry.value > 0) {
-          configuredPrice = entry.value;
-          break;
-        }
-      }
-    }
-
-    if (configuredPrice != null && configuredPrice > 0) {
-      return configuredPrice * factor;
-    }
-
-    final basePrice = widget.product.configuration.basePrice;
-
-    // Auto multiplier for known weight/size variations if basePrice > 0
-    double multiplier = 1.0;
-    final variantVal = _variantIndex >= 0 ? (options[_steps[_variantIndex].key] ?? '') : '';
-    final lower = variantVal.toLowerCase().trim();
-    if (lower == '4l' || lower == '4 l') {
-      multiplier = 4.0;
-    } else if (lower == '10l' || lower == '10 l') {
-      multiplier = 10.0;
-    } else if (lower == '20l' || lower == '20 l') {
-      multiplier = 20.0;
-    } else if (lower == '500g' || lower == '500 g') {
-      multiplier = 5.0;
-    } else if (lower == '1kg' || lower == '1 kg') {
-      multiplier = 10.0;
-    }
-
-    return (basePrice > 0 ? basePrice * multiplier : 0) * factor;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (effectivePrice > 0)
+          Text(
+            '₹${effectivePrice.toStringAsFixed(2)} / $_unit',
+            style: TextStyle(
+              color: Colors.teal.shade800,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        const SizedBox(height: 3),
+        CustomerRateComparisonChips(
+          currentPrice: effectivePrice,
+          catalogMaxPrice: catalogPrice,
+          lastRate: lastRate,
+          onSelectRate: ShopSyncService.instance.canChangePrice
+              ? (val) => _setPriceOverride(key, val)
+              : null,
+        ),
+      ],
+    );
   }
 
   List<DraftOrderItem> _buildItems() {
@@ -621,7 +596,6 @@ class _BulkProductOptionsScreenState extends State<BulkProductOptionsScreen> {
     final options = _buildCurrentOptions(variant: variantValue);
     final key = _optionsToKey(options);
     final quantity = _itemQuantities[key] ?? 0;
-    final price = _getPriceForOptions(key, options);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
@@ -644,9 +618,7 @@ class _BulkProductOptionsScreenState extends State<BulkProductOptionsScreen> {
                         style: const TextStyle(
                             fontWeight: FontWeight.bold, fontSize: 15),
                       ),
-                      if (price > 0)
-                        Text('₹${price.toStringAsFixed(2)} / $_unit',
-                            style: TextStyle(color: Colors.teal.shade800, fontSize: 12, fontWeight: FontWeight.w600)),
+                      _buildRateSummaryBlock(key, options),
                     ],
                   ),
                 ),
@@ -676,7 +648,6 @@ class _BulkProductOptionsScreenState extends State<BulkProductOptionsScreen> {
     final currentOptions = _buildCurrentOptions(group: group, variant: currentVariant);
     final currentKey = _optionsToKey(currentOptions);
     final currentQty = _itemQuantities[currentKey] ?? 0;
-    final currentPrice = _getPriceForOptions(currentKey, currentOptions);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -768,11 +739,7 @@ class _BulkProductOptionsScreenState extends State<BulkProductOptionsScreen> {
                                 style: const TextStyle(
                                     fontWeight: FontWeight.bold, fontSize: 15),
                               ),
-                              if (currentPrice > 0)
-                                Text(
-                                  '₹${currentPrice.toStringAsFixed(2)} / $_unit',
-                                  style: TextStyle(color: Colors.teal.shade800, fontSize: 12, fontWeight: FontWeight.w600),
-                                ),
+                              _buildRateSummaryBlock(currentKey, currentOptions),
                             ],
                           ),
                         ),

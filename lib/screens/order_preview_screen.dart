@@ -2,13 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:shop/database/database_helper.dart';
 import 'package:shop/l10n/app_localizations.dart';
+import 'package:shop/models/customer_rate_history.dart';
 import 'package:shop/models/order.dart';
+import 'package:shop/models/product.dart';
 import 'package:shop/repositories/order_repository.dart';
+import 'package:shop/repositories/product_repository.dart';
 import 'package:shop/services/draft_order_service.dart';
 import 'package:shop/services/share_service.dart';
 import 'package:shop/services/shop_customization_service.dart';
 import 'package:shop/services/shop_sync_service.dart';
 import 'package:shop/services/top_notification_service.dart';
+import 'package:shop/widgets/customer_rate_badge.dart';
 import 'package:shop/widgets/large_action_button.dart';
 
 class OrderPreviewScreen extends StatefulWidget {
@@ -17,11 +21,15 @@ class OrderPreviewScreen extends StatefulWidget {
     required this.draftOrder,
     required this.orderRepository,
     this.existingOrderId,
+    this.customerRateHistory,
+    this.productRepository,
   });
 
   final DraftOrder draftOrder;
   final OrderRepository orderRepository;
   final int? existingOrderId;
+  final CustomerRateHistory? customerRateHistory;
+  final ProductRepository? productRepository;
 
   @override
   State<OrderPreviewScreen> createState() => _OrderPreviewScreenState();
@@ -37,6 +45,9 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
   double _discountValue = 0.0;
   double _currentCustomerDue = 0.0;
   double _currentCustomerAdvance = 0.0;
+  late CustomerRateHistory _customerRateHistory;
+  final Map<int, Product> _productsById = <int, Product>{};
+  final Map<String, Product> _productsByName = <String, Product>{};
 
   late final TextEditingController _estimateController;
   late final TextEditingController _discountController;
@@ -45,7 +56,10 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
   @override
   void initState() {
     super.initState();
+    _customerRateHistory =
+        widget.customerRateHistory ?? CustomerRateHistory.empty;
     _loadCustomerCredit();
+    _loadReferenceRates();
     _applyGst = widget.draftOrder.applyGst;
     _gstRate = widget.draftOrder.gstRate > 0 ? widget.draftOrder.gstRate : 18.0;
     _otherCharges.addAll(widget.draftOrder.otherCharges);
@@ -406,6 +420,46 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
       nameCtrl.dispose();
       amountCtrl.dispose();
     }
+  }
+
+  Future<void> _loadReferenceRates() async {
+    try {
+      if (widget.customerRateHistory == null &&
+          widget.draftOrder.customer.id != null) {
+        final history =
+            await widget.orderRepository.getCustomerLastCompletedRates(
+          widget.draftOrder.customer.id!,
+          customerName: widget.draftOrder.customer.name,
+          customerPhone: widget.draftOrder.customer.phone,
+        );
+        if (!mounted) return;
+        setState(() => _customerRateHistory = history);
+      }
+      final prodRepo = widget.productRepository;
+      if (prodRepo != null) {
+        final products = await prodRepo.getAllProducts();
+        if (!mounted) return;
+        setState(() {
+          _productsById.clear();
+          _productsByName.clear();
+          for (final p in products) {
+            if (p.id != null) _productsById[p.id!] = p;
+            final lower = p.name.trim().toLowerCase();
+            if (lower.isNotEmpty) _productsByName[lower] = p;
+          }
+        });
+      }
+    } catch (_) {}
+  }
+
+  double _catalogMaxForItem(DraftOrderItem item) {
+    final prod = (item.productId != null ? _productsById[item.productId!] : null) ??
+        _productsByName[item.itemName.trim().toLowerCase()];
+    if (prod == null) return 0.0;
+    return prod.configuration.resolveCatalogUnitPrice(
+      unit: item.unit,
+      options: item.options,
+    );
   }
 
   Future<void> _loadCustomerCredit() async {
@@ -867,6 +921,13 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
                     final itemUnitPrice = item.unitPrice ?? 0;
                     final itemTotal = itemUnitPrice * item.quantity;
                     final priceCtrl = _priceControllers[index];
+                    final catalogMax = _catalogMaxForItem(item);
+                    final lastRate = _customerRateHistory.findRate(
+                      productId: item.productId,
+                      itemName: item.itemName,
+                      unit: item.unit,
+                      options: item.options,
+                    );
 
                     return Card(
                       margin: const EdgeInsets.only(bottom: 8),
@@ -934,6 +995,29 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
                                   ),
                                 ),
                               ],
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: CustomerRateComparisonChips(
+                                currentPrice: itemUnitPrice,
+                                catalogMaxPrice: catalogMax,
+                                lastRate: lastRate,
+                                showDateOnLast: true,
+                                onSelectRate:
+                                    ShopSyncService.instance.canChangePrice
+                                        ? (val) {
+                                            priceCtrl.text =
+                                                val.toStringAsFixed(2);
+                                            setState(() {
+                                              widget.draftOrder.items[index] =
+                                                  widget
+                                                      .draftOrder.items[index]
+                                                      .copyWith(unitPrice: val);
+                                              _recalculateEstimate();
+                                            });
+                                          }
+                                        : null,
+                              ),
                             ),
                             if (item.isOtherItem)
                               Padding(

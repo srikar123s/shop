@@ -143,6 +143,108 @@ class ProductConfiguration {
     return null;
   }
 
+  /// Resolves the catalog (maximum/default) unit price for a given [unit] and
+  /// selected [options]. Shared across product selection, preview, and order editing.
+  double resolveCatalogUnitPrice({
+    required String unit,
+    Map<String, String> options = const <String, String>{},
+  }) {
+    final baseFactor = (defaultUnit != null && defaultUnit!.isNotEmpty)
+        ? (unitConversions[defaultUnit!] ?? 1.0)
+        : 1.0;
+    final currentFactor = unitConversions[unit] ?? 1.0;
+    final factor = currentFactor / (baseFactor <= 0 ? 1.0 : baseFactor);
+
+    final orderedValues = <String>[];
+    if (steps.isNotEmpty) {
+      for (final step in steps) {
+        final val = options[step.key]?.trim() ?? '';
+        if (val.isNotEmpty) orderedValues.add(val);
+      }
+      final seenStepKeys = steps.map((s) => s.key).toSet();
+      for (final entry in options.entries) {
+        if (!seenStepKeys.contains(entry.key) &&
+            entry.value.trim().isNotEmpty) {
+          orderedValues.add(entry.value.trim());
+        }
+      }
+    } else {
+      for (final val in options.values) {
+        if (val.trim().isNotEmpty) orderedValues.add(val.trim());
+      }
+    }
+
+    final comboKey = orderedValues.join(' • ');
+
+    // 1. Exact or case-insensitive combination match
+    double? configuredPrice =
+        comboKey.isNotEmpty ? lookupVariantPrice(comboKey) : null;
+
+    // 2. Reverse-order individual step lookup (variant step first, then group/prefix)
+    if (configuredPrice == null || configuredPrice <= 0) {
+      for (final val in orderedValues.reversed) {
+        final p = lookupVariantPrice(val);
+        if (p != null && p > 0) {
+          configuredPrice = p;
+          break;
+        }
+      }
+    }
+
+    // 3. Set-based cross-separator match across variantPrices entries
+    if ((configuredPrice == null || configuredPrice <= 0) &&
+        comboKey.isNotEmpty) {
+      final comboPartsSet = comboKey
+          .toLowerCase()
+          .split(RegExp(r'[\+\•\-\:]'))
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toSet();
+      if (comboPartsSet.isNotEmpty) {
+        for (final entry in variantPrices.entries) {
+          if (entry.value <= 0) continue;
+          final entrySet = entry.key
+              .toLowerCase()
+              .split(RegExp(r'[\+\•\-\:]'))
+              .map((s) => s.trim())
+              .where((s) => s.isNotEmpty)
+              .toSet();
+          if (entrySet.length == comboPartsSet.length &&
+              entrySet.containsAll(comboPartsSet)) {
+            configuredPrice = entry.value;
+            break;
+          }
+        }
+      }
+    }
+
+    if (configuredPrice != null && configuredPrice > 0) {
+      return configuredPrice * factor;
+    }
+
+    if (basePrice <= 0) return 0.0;
+
+    // Auto multiplier for common pack/volume sizes when only basePrice is set
+    double multiplier = 1.0;
+    final variantVal = steps.isNotEmpty
+        ? (options[steps.last.key] ?? '')
+        : (orderedValues.isNotEmpty ? orderedValues.last : '');
+    final lower = variantVal.toLowerCase().trim();
+    if (lower == '4l' || lower == '4 l') {
+      multiplier = 4.0;
+    } else if (lower == '10l' || lower == '10 l') {
+      multiplier = 10.0;
+    } else if (lower == '20l' || lower == '20 l') {
+      multiplier = 20.0;
+    } else if (lower == '500g' || lower == '500 g') {
+      multiplier = 5.0;
+    } else if (lower == '1kg' || lower == '1 kg') {
+      multiplier = 10.0;
+    }
+
+    return basePrice * multiplier * factor;
+  }
+
   ProductConfiguration copyWith({
     List<ProductStep>? steps,
     String? defaultUnit,

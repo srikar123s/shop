@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shop/l10n/app_localizations.dart';
 import 'package:shop/models/customer.dart';
+import 'package:shop/models/customer_rate_history.dart';
 import 'package:shop/models/order.dart';
 import 'package:shop/models/product.dart';
 import 'package:shop/repositories/order_repository.dart';
@@ -13,6 +14,7 @@ import 'package:shop/screens/product_options_screen.dart';
 import 'package:shop/services/draft_order_service.dart';
 import 'package:shop/services/top_notification_service.dart';
 import 'package:shop/services/voice_search_service.dart';
+import 'package:shop/widgets/customer_rate_badge.dart';
 import 'package:shop/widgets/large_action_button.dart';
 import 'package:shop/widgets/order_item_card.dart';
 import 'package:shop/widgets/product_card.dart';
@@ -48,6 +50,8 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
   bool _loading = true;
   Timer? _searchDebounce;
   DraftOrder? _savedDraft;
+  CustomerRateHistory _customerRateHistory = CustomerRateHistory.empty;
+  Future<void>? _rateHistoryFuture;
 
   @override
   void initState() {
@@ -56,11 +60,30 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
       _items.addAll(widget.initialItems!);
     }
     _loadProducts();
+    _rateHistoryFuture = _loadCustomerRateHistory();
     if (widget.existingOrderId != null) {
       _loadExistingOrderItems();
     }
     if (widget.initialItems == null || widget.initialItems!.isEmpty) {
       _checkDraft();
+    }
+  }
+
+  Future<void> _loadCustomerRateHistory() async {
+    final customerId = widget.customer.id;
+    if (customerId == null) return;
+    try {
+      final history = await widget.orderRepository.getCustomerLastCompletedRates(
+        customerId,
+        customerName: widget.customer.name,
+        customerPhone: widget.customer.phone,
+      );
+      if (!mounted) return;
+      setState(() {
+        _customerRateHistory = history;
+      });
+    } catch (e) {
+      debugPrint('Failed loading customer rate history: $e');
     }
   }
 
@@ -284,12 +307,16 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
               (product.name.isNotEmpty && i.itemName == product.name))
           .toList();
 
+      await _rateHistoryFuture;
+      if (!mounted) return;
+
       final bulkItems = await Navigator.push<List<DraftOrderItem>>(
         context,
         MaterialPageRoute<List<DraftOrderItem>>(
           builder: (_) => BulkProductOptionsScreen(
             product: product,
             existingItems: existingForThisProduct,
+            customerRateHistory: _customerRateHistory,
           ),
         ),
       );
@@ -309,12 +336,17 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
       );
       return;
     }
+    await _rateHistoryFuture;
+    if (!mounted) return;
     final initial = _items[editIndex];
     final result = await Navigator.push<DraftOrderItem>(
       context,
       MaterialPageRoute<DraftOrderItem>(
-        builder: (_) =>
-            ProductOptionsScreen(product: product, initial: initial),
+        builder: (_) => ProductOptionsScreen(
+          product: product,
+          initial: initial,
+          customerRateHistory: _customerRateHistory,
+        ),
       ),
     );
     if (result == null || !mounted) {
@@ -331,10 +363,50 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
     final notesCtrl = TextEditingController();
     final rateCtrl = TextEditingController();
     double qty = 1;
+    bool rateEditedManually = false;
     String unit =
         const bool.fromEnvironment('STANDALONE_LOCAL', defaultValue: false)
             ? 'Piece'
             : 'Box';
+
+    await _rateHistoryFuture;
+    if (!mounted) {
+      itemNameCtrl.dispose();
+      detailsCtrl.dispose();
+      notesCtrl.dispose();
+      rateCtrl.dispose();
+      return;
+    }
+
+    CustomerLastRate? lookupOtherLastRate() {
+      final name = itemNameCtrl.text.trim();
+      if (name.isEmpty) return null;
+      return _customerRateHistory.findRate(itemName: name, unit: unit);
+    }
+
+    double lookupOtherCatalogMax() {
+      final lower = itemNameCtrl.text.trim().toLowerCase();
+      if (lower.isEmpty) return 0.0;
+      final match = _products.cast<Product?>().firstWhere(
+            (p) => p?.name.trim().toLowerCase() == lower,
+            orElse: () => null,
+          );
+      return match?.configuration.resolveCatalogUnitPrice(unit: unit) ?? 0.0;
+    }
+
+    void syncSuggestedRate() {
+      if (rateEditedManually) return;
+      final lastRate = lookupOtherLastRate();
+      final catalogMax = lookupOtherCatalogMax();
+      final suggested = (lastRate != null && lastRate.unitPrice > 0)
+          ? lastRate.unitPrice
+          : catalogMax;
+      if (suggested > 0) {
+        rateCtrl.text = CustomerRateComparisonChips.formatPrice(suggested);
+      } else {
+        rateCtrl.clear();
+      }
+    }
 
     final DraftOrderItem? result;
     try {
@@ -344,6 +416,9 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
       builder: (context) {
         return StatefulBuilder(
           builder: (context, setModalState) {
+            final lastRate = lookupOtherLastRate();
+            final catalogMax = lookupOtherCatalogMax();
+            final currentRate = double.tryParse(rateCtrl.text.trim()) ?? 0.0;
             return Padding(
               padding: EdgeInsets.only(
                 left: 16,
@@ -361,15 +436,32 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
                             fontSize: 19, fontWeight: FontWeight.w800)),
                     TextField(
                         controller: itemNameCtrl,
+                        onChanged: (_) => setModalState(syncSuggestedRate),
                         decoration:
                             InputDecoration(labelText: s.t('itemName'))),
                     TextField(
                         controller: rateCtrl,
+                        onChanged: (_) => setModalState(() {
+                              rateEditedManually = true;
+                            }),
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         decoration: const InputDecoration(
                           labelText: 'Price / Rate per unit (₹)',
                           prefixText: '₹ ',
                         )),
+                    const SizedBox(height: 6),
+                    CustomerRateComparisonChips(
+                      currentPrice: currentRate,
+                      catalogMaxPrice: catalogMax,
+                      lastRate: lastRate,
+                      onSelectRate: (val) {
+                        setModalState(() {
+                          rateEditedManually = true;
+                          rateCtrl.text =
+                              CustomerRateComparisonChips.formatPrice(val);
+                        });
+                      },
+                    ),
                     TextField(
                         controller: detailsCtrl,
                         decoration: InputDecoration(
@@ -413,7 +505,10 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
                           .toList(),
                       onChanged: (v) {
                         if (v != null) {
-                          setModalState(() => unit = v);
+                          setModalState(() {
+                            unit = v;
+                            syncSuggestedRate();
+                          });
                         }
                       },
                     ),
@@ -1154,6 +1249,8 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
                               draftOrder: draft,
                               orderRepository: widget.orderRepository,
                               existingOrderId: widget.existingOrderId,
+                              customerRateHistory: _customerRateHistory,
+                              productRepository: widget.productRepository,
                             ),
                           ),
                         );
