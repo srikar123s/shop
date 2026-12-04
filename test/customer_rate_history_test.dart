@@ -613,4 +613,90 @@ void main() {
     expect(returnedItems, isNotNull);
     expect(returnedItems!.single.unitPrice, 520.0);
   });
+
+  testWidgets(
+      'OrderPreviewScreen auto-fills unpriced items from Last Rate and opens showCustomItemRateDialog on edit tap',
+      (WidgetTester tester) async {
+    final product = Product(
+      id: 43,
+      name: 'Wall Putty 20kg',
+      category: 'Paints',
+      isActive: true,
+      priceUpdatedAt: DateTime(2026, 11, 28),
+      configuration: const ProductConfiguration(
+        steps: [],
+        defaultUnit: 'Bag',
+        unitOptions: ['Bag'],
+        basePrice: 500.0,
+      ),
+    );
+    final fakeProductRepo = _FakeProductRepository([product]);
+    final customer = Customer(
+      name: 'Raju Painters',
+      createdAt: DateTime(2026, 11, 1),
+    );
+    final history = CustomerRateHistory.fromEntriesNewestFirst([
+      CustomerRateEntry(
+        productId: 43,
+        itemName: 'Wall Putty 20kg',
+        unit: 'Bag',
+        options: const {},
+        rate: CustomerLastRate(
+          unitPrice: 460.0,
+          orderDate: DateTime(2026, 11, 20),
+          unit: 'Bag',
+        ),
+      ),
+    ]);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          DefaultMaterialLocalizations.delegate,
+          DefaultWidgetsLocalizations.delegate,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: OrderPreviewScreen(
+          draftOrder: DraftOrder(
+            customer: customer,
+            items: [
+              DraftOrderItem(
+                productId: 43,
+                itemName: 'Wall Putty 20kg',
+                options: const {},
+                quantity: 2,
+                unit: 'Bag',
+                unitPrice: null,
+              ),
+            ],
+          ),
+          orderRepository: orderRepo,
+          customerRateHistory: history,
+          productRepository: fakeProductRepo,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Auto-filled with ₹460 -> 2 x 460 = ₹ 920.00 and shows Last Rate + Max raised ↑ ₹500
+    expect(find.text('₹ 920.00'), findsWidgets);
+    expect(find.textContaining('Last Rate'), findsOneWidget);
+    expect(find.text('Max raised ↑ ₹500'), findsOneWidget);
+
+    // Tap edit icon to open showCustomItemRateDialog with Last & Max quick-tap chips
+    await tester.tap(find.byTooltip('Compare & Edit Rate (Last / Max)'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Custom Rate per Bag (₹)'), findsOneWidget);
+    expect(find.text('Last: ₹460'), findsOneWidget);
+    expect(find.text('Max: ₹500'), findsOneWidget);
+
+    await tester.tap(find.text('Max: ₹500'));
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('₹ 1000.00'), findsWidgets);
+    expect(find.text('Last: ₹460'), findsOneWidget);
+  });
 }

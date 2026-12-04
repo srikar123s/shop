@@ -89,8 +89,39 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
     );
     _priceControllers = widget.draftOrder.items.map((item) {
       final p = item.unitPrice ?? 0;
-      return TextEditingController(text: p > 0 ? p.toStringAsFixed(2) : '');
+      return TextEditingController(
+        text: p > 0 ? CustomerRateComparisonChips.formatPrice(p) : '',
+      );
     }).toList();
+    _autoFillMissingPricesFromHistory(notify: false);
+  }
+
+  bool _autoFillMissingPricesFromHistory({bool notify = true}) {
+    if (_customerRateHistory.isEmpty) return false;
+    var changed = false;
+    for (var i = 0; i < widget.draftOrder.items.length; i++) {
+      final item = widget.draftOrder.items[i];
+      if ((item.unitPrice ?? 0) > 0) continue;
+      final lastRate = _customerRateHistory.findRate(
+        productId: item.productId,
+        itemName: item.itemName,
+        unit: item.unit,
+        options: item.options,
+      );
+      if (lastRate != null && lastRate.unitPrice > 0) {
+        widget.draftOrder.items[i] = item.copyWith(unitPrice: lastRate.unitPrice);
+        if (i < _priceControllers.length) {
+          _priceControllers[i].text =
+              CustomerRateComparisonChips.formatPrice(lastRate.unitPrice);
+        }
+        changed = true;
+      }
+    }
+    if (changed) {
+      _recalculateEstimate();
+      if (notify && mounted) setState(() {});
+    }
+    return changed;
   }
 
   double _calculateSubtotal() => widget.draftOrder.items.fold<double>(
@@ -630,7 +661,7 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
 
   Future<void> _loadReferenceRates() async {
     try {
-      if (widget.customerRateHistory == null &&
+      if ((widget.customerRateHistory == null || _customerRateHistory.isEmpty) &&
           widget.draftOrder.customer.id != null) {
         final history =
             await widget.orderRepository.getCustomerLastCompletedRates(
@@ -639,7 +670,10 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
           customerPhone: widget.draftOrder.customer.phone,
         );
         if (!mounted) return;
-        setState(() => _customerRateHistory = history);
+        setState(() {
+          _customerRateHistory = history;
+          _autoFillMissingPricesFromHistory(notify: false);
+        });
       }
       final prodRepo = widget.productRepository;
       if (prodRepo != null) {
@@ -670,6 +704,38 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
       unit: item.unit,
       options: item.options,
     );
+  }
+
+  void _applyItemRate(int index, double rate) {
+    if (index < 0 || index >= widget.draftOrder.items.length) return;
+    if (index < _priceControllers.length) {
+      _priceControllers[index].text =
+          CustomerRateComparisonChips.formatPrice(rate);
+    }
+    setState(() {
+      widget.draftOrder.items[index] =
+          widget.draftOrder.items[index].copyWith(unitPrice: rate);
+      _recalculateEstimate();
+    });
+  }
+
+  Future<void> _editItemRateWithDialog(
+    int index,
+    DraftOrderItem item,
+    double catalogMax,
+    CustomerLastRate? lastRate,
+  ) async {
+    if (!ShopSyncService.instance.canChangePrice) return;
+    final picked = await showCustomItemRateDialog(
+      context: context,
+      title: item.itemName,
+      unit: item.unit,
+      currentPrice: item.unitPrice ?? 0.0,
+      catalogMaxPrice: catalogMax,
+      lastRate: lastRate,
+    );
+    if (picked == null || !mounted) return;
+    _applyItemRate(index, picked);
   }
 
   Future<void> _loadCustomerCredit() async {
@@ -1176,7 +1242,7 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
                                       '${s.t('quantity')}: ${item.quantity % 1 == 0 ? item.quantity.toInt() : item.quantity} ${item.unit}'),
                                 ),
                                 SizedBox(
-                                  width: 120,
+                                  width: 112,
                                   child: TextField(
                                     enabled: ShopSyncService.instance.canChangePrice,
                                     controller: priceCtrl,
@@ -1200,6 +1266,24 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
                                     },
                                   ),
                                 ),
+                                if (ShopSyncService.instance.canChangePrice) ...[
+                                  const SizedBox(width: 4),
+                                  IconButton(
+                                    icon: Icon(
+                                      Icons.edit_outlined,
+                                      size: 18,
+                                      color: Colors.teal.shade700,
+                                    ),
+                                    tooltip: 'Compare & Edit Rate (Last / Max)',
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () => _editItemRateWithDialog(
+                                      index,
+                                      item,
+                                      catalogMax,
+                                      lastRate,
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
                             Padding(
@@ -1220,17 +1304,7 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
                                         false,
                                 onSelectRate:
                                     ShopSyncService.instance.canChangePrice
-                                        ? (val) {
-                                            priceCtrl.text =
-                                                val.toStringAsFixed(2);
-                                            setState(() {
-                                              widget.draftOrder.items[index] =
-                                                  widget
-                                                      .draftOrder.items[index]
-                                                      .copyWith(unitPrice: val);
-                                              _recalculateEstimate();
-                                            });
-                                          }
+                                        ? (val) => _applyItemRate(index, val)
                                         : null,
                               ),
                             ),
