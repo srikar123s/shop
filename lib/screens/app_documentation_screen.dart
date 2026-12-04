@@ -62,7 +62,8 @@ class _AppDocumentationScreenState extends State<AppDocumentationScreen> {
             child: TextField(
               controller: _searchController,
               decoration: InputDecoration(
-                hintText: 'Search features, terms (e.g. UPI, Print, Udhaar, Sync)...',
+                hintText:
+                    'Search features (e.g. Last Rate, UPI, Walk-in, Driver, Khata, Sync)...',
                 hintStyle: TextStyle(fontSize: 13, color: Colors.grey.shade500),
                 prefixIcon: const Icon(Icons.search, size: 20),
                 suffixIcon: _searchQuery.isNotEmpty
@@ -263,10 +264,11 @@ class _AppDocumentationScreenState extends State<AppDocumentationScreen> {
 
   List<_DocSection> _getDocSections() {
     return [
-      // Section 1: Dual Variants & Architecture
+      // Section 1: Dual Variants, Roles & Outbox Sync
       _DocSection(
-        title: '1. App Architecture & Dual APKs',
-        subtitle: 'Shop Wholesale (Cloud) vs Shop Retail (Local), Master & Partner devices',
+        title: '1. App Architecture, Roles & Sync',
+        subtitle:
+            'Shop Wholesale vs Shop Retail, 5 device permissions & offline outbox queue',
         icon: Icons.hub_outlined,
         color: const Color(0xFF0F766E),
         initiallyExpanded: true,
@@ -275,425 +277,374 @@ class _AppDocumentationScreenState extends State<AppDocumentationScreen> {
             topic: 'Two Distinct Production APKs',
             tag: 'CORE ARCHITECTURE',
             details:
-                'The system builds into two independent, production-ready applications:\n'
-                '• Shop Wholesale (app-wholesale-cloud-release.apk): Features live multi-device synchronization, family Master/Partner pairing, Khata Book, wholesale cart, procurement tracking, and cloud backup.\n'
-                '• Shop Retail (app-retail-local-release.apk): Pure standalone offline version. Built with zero cloud overhead, zero sync UI, and maximum counter checkout speed for 100% offline usage on a single phone.',
+                'The app builds into two independent Android applications that can run side-by-side:\n'
+                '• Shop Wholesale (app-wholesale-cloud-release.apk): Multi-device Cloud Sync, family Master/Partner pairing, Khata Book, procurement tracking, delivery partners, and cloud storage management.\n'
+                '• Shop Retail (app-retail-local-release.apk): Pure standalone offline counter billing with zero cloud sync overhead.',
             tip:
-                'Both APKs have distinct package IDs and app names so you can install and run both side-by-side on the same phone without conflict.',
+                'Both APKs have distinct package IDs and app names so you can install both on one phone without conflict.',
           ),
           _DocItem(
-            topic: 'Family Device Roles: Master Device & Partner Member',
+            topic: 'Family Device Pairing & Approval',
             tag: 'SECURITY & FAMILY',
             details:
-                'Designed for family-operated shops without rigid corporate hierarchy:\n'
-                '• Master Device (👑): The primary shop phone that sets up the store and configures settings.\n'
-                '• Partner Device / Family Member (👥): Family members (e.g. Srikar, Sridevi, Amma) connect via the 6-character Shop Code (e.g. SH-MG27) or QR code.\n'
-                'SECURITY SAFEGUARD: Partner devices cannot join silently. When a family member requests to join, the Master Device receives an approval prompt and must explicitly accept.',
+                '• Master Device (👑): Creates the shop profile, sets business details, and controls device permissions.\n'
+                '• Partner Devices (👥): Join via 6-character Shop Code or QR scan, and must be explicitly approved on the Master Device before receiving synced data.',
           ),
           _DocItem(
-            topic: 'Collaborative Role Permissions',
+            topic: '5 Granular Device Permissions',
             tag: 'PERMISSIONS',
             details:
-                'The Master Device can tailor access for connected partner devices:\n'
-                '• Allow Changing Unit Prices (toggle on/off)\n'
-                '• Allow Closing Counter Orders (toggle on/off)\n'
-                '• Allow Editing Quantity Step Shortcuts (toggle on/off)\n'
-                '• Allow Viewing Grand Totals (toggle on/off)\n'
-                'Partner devices have shop code sharing controls hidden to prevent unauthorized distribution.',
+                'Master Device can enable/lock 5 separate permissions for each connected phone:\n'
+                '• Allow Changing Unit Prices (lock rates during counter billing)\n'
+                '• Allow Managing Products (locks adding, editing, quick-pricing, stale-rate confirming, active toggles, Excel import & deleting products — write controls & FABs are hidden when locked)\n'
+                '• Allow Closing Counter Orders\n'
+                '• Allow Editing Quantity Step Shortcuts\n'
+                '• Allow Viewing Grand Totals & Counters',
           ),
           _DocItem(
-            topic: 'Offline-First SQLite Reliability',
-            tag: 'DATABASE',
+            topic: 'Offline SQLite & Sync Outbox Queue',
+            tag: 'SYNC ENGINE',
             details:
-                'All customer records, products, categories, bills, and payments are stored in a fast local SQLite database on your device. Counter billing works 100% smoothly with zero lag even with no internet connection. When network is restored, all data automatically synchronizes in the background.',
+                'All billing, Khata, catalog, and delivery entries write immediately to local SQLite so counter work never lags offline.\n'
+                'When offline on Shop Wholesale, pending syncs wait in the Sync Outbox Queue, display a pending badge + Retry banner on Home, flush automatically when returning to the app, and flush automatically before manual Cloud Sync.',
           ),
         ],
       ),
 
-      // Section 2: Home Screen & Live Dashboard Metrics
+      // Section 2: Home Dashboard, Walk-in & Saved Drafts
       _DocSection(
-        title: '2. Home Screen & Live Dashboard Cards',
-        subtitle: 'Pending bills card, procurement counter, stale price alerts & drawer',
+        title: '2. Home Dashboard, 1-Tap Walk-in & Drafts',
+        subtitle:
+            '1-Tap Walk-in, Saved Draft Orders, Pending/Procurement cards & stale price banners',
         icon: Icons.dashboard_customize_outlined,
         color: const Color(0xFF14B8A6),
         items: [
           _DocItem(
-            topic: 'Live Dashboard Metrics: Pending Orders & Procurement Cards',
+            topic: '1-Tap Walk-in Counter Billing',
+            tag: 'FAST COUNTER',
+            details:
+                'Tap "1-Tap Walk-in" in the Home Create Order hero card to jump straight into item selection for walk-in counter buyers without filling out phone or address forms.',
+          ),
+          _DocItem(
+            topic: 'Saved Draft Orders Card & Customer Draft Badges',
+            tag: 'DRAFT RECOVERY',
+            details:
+                'Unfinished carts are saved automatically per customer. Active drafts appear in the "Saved Draft Orders" section on Home (1 tap to resume) and show a "Draft (X items)" badge in Customer Selection.',
+            tip:
+                'You can build a large order across multiple interruptions or switch between different customers — each customer keeps their own saved draft.',
+          ),
+          _DocItem(
+            topic: 'Live Counter KPIs & Stale Price Caution Banner',
             tag: 'DASHBOARD CARDS',
             details:
-                'Prominently positioned under the date header for instant counter visibility:\n'
-                '• 📋 Pending Orders Card: Shows live count of open counter bills. Displays an amber/red ">3 days ⚠️" badge with "X need immediate close" if orders are stale. Tapping it opens History filtered directly to Pending/Open bills.\n'
-                '• 📦 Procurement Card: Shows live count of items needing warehouse pickup or external purchase ("X to Procure" or "All fulfilled 🎉"). Tapping it opens the Procurement List directly.',
+                '• Pending Orders Card: Live open bill count with ">3 days" urgent badge; taps straight into Pending History.\n'
+                '• Procurement Card: Live items waiting to be procured; taps into Procurement List.\n'
+                '• Market Price Caution Banner: Alerts when items exceed your configured rate freshness threshold (15–90 days) and jumps directly to old-rate items.\n'
+                '• Manage Products Review Dot: Highlights newly added custom items flagged for rate/category review.',
           ),
           _DocItem(
-            topic: 'Market Price Stale Caution Banner',
-            tag: 'PRICE CAUTION',
-            details:
-                'Hardware prices fluctuate frequently in current market conditions. If product prices have not been reviewed for more than X days (configurable in Settings, default 30 days), an attention banner appears directly beneath the top header: "⚠️ Some product prices have not been updated in over 30 days. Tap to review." Tapping it navigates straight to Manage Products.',
-          ),
-          _DocItem(
-            topic: 'Side-by-Side Hero Cards: Create Order & Khata Book',
-            tag: 'QUICK ACTIONS',
-            details:
-                'Large dual-color buttons for rapid counter operation:\n'
-                '• CREATE ORDER (Emerald Card): 1-tap to start a new wholesale bill, choose customer, and add items.\n'
-                '• KHATA BOOK (Indigo Card): 1-tap direct access to customer udhaar ledgers, payment collections, and WhatsApp reminders.',
-          ),
-          _DocItem(
-            topic: 'Catalog Review Indicator on Manage Products',
-            tag: 'REVIEW BADGE',
-            details:
-                'When non-catalog items are added on-the-fly during order creation, the Manage Products card on the Home Screen displays an amber review indicator alerting family members to check and configure pricing.',
-          ),
-          _DocItem(
-            topic: 'Family Member Attribution ("Taken by: [Name]")',
+            topic: 'Family Member Attribution ("Taken by")',
             tag: 'ATTRIBUTION',
             details:
-                'Every bill records the specific family member who took the order (e.g. "Taken by: sridevi" or "Taken by: Srikar"). The member name is shown on Recent Orders, Order Details, and History.',
+                'Every order automatically records which family/staff device created it and displays it on Recent Orders, Order Details, History, Procurement, and Staff Leaderboards.',
           ),
         ],
       ),
 
-      // Section 3: Ordering, Smart Search & Auto-Cataloging
+      // Section 3: Order Creation, Last Rate Memory & Search
       _DocSection(
-        title: '3. Order Creation, Search & Auto-Cataloging',
-        subtitle: 'Case-insensitive search, inline catalog addition, voice AI & draft recovery',
+        title: '3. Smart Billing, Last Rate Memory & Search',
+        subtitle:
+            'Customer Last Rate memory, Telugu + Voice search, "Other" items & Preview counter actions',
         icon: Icons.shopping_cart_checkout_outlined,
         color: const Color(0xFF3B82F6),
         items: [
           _DocItem(
-            topic: 'Case-Insensitive Search with Inline Auto-Cataloging',
+            topic: 'Customer-Specific Last Completed Rate & Use Max Chips',
+            tag: 'SMART PRICING',
+            details:
+                'When creating a bill for a returning customer, the app checks their past COMPLETED/CLOSED bills (ignoring deleted or open bills) per product, variant, and unit:\n'
+                '• Automatically pre-fills the customer\'s Last Rate instead of always charging catalog Max.\n'
+                '• Displays comparison chips showing both "Last Rate" and "Max: ₹..." with 1-tap "Use Max" / "Use Last" toggles.\n'
+                '• Highlights when catalog Max rates were updated higher after the customer\'s last purchase so you never undercharge accidentally.',
+            tip:
+                'Even if a customer ordered 5 items spread across multiple recent bills or variants, each product independently recalls its own latest completed rate for that variant/unit.',
+          ),
+          _DocItem(
+            topic: 'Bilingual Telugu/English Search & Voice AI',
             tag: 'SMART SEARCH',
             details:
-                'Search treats uppercase and lowercase identically (e.g. "paint", "Paint", "PAINT" match the same items).\n'
-                'AUTO-CATALOGING: When a customer asks for an unlisted product, typing the name in the search bar immediately displays an inline "Add [Item Name] to Cart & Catalog" button. The item is added to the cart AND automatically saved into your product catalog with a "Needs Review" flag for later pricing setup.',
+                'Search works across product names and categories in both English and Telugu (for example, typing "పెయింట్స్" also matches "Paints" in Billing, Price List, and Product Admin).\n'
+                'Tap the Mic icon on Product, Customer, Price List, Admin, Khata, or History search bars to search hands-free by voice.',
           ),
           _DocItem(
-            topic: 'Voice Search for Products, Customers & History',
-            tag: 'VOICE AI',
+            topic: 'Inline Quick Catalog Add & Editable "Other" Items',
+            tag: 'AUTO-CATALOG',
             details:
-                'Tap the microphone icon on any search bar. Speak in Telugu, Hindi, or English (e.g. "10 piece cut off wheel", "Red Paint 1L", "Kamal Sai"). The app animates an audio waveform and auto-searches upon silence — perfect when hands have dust or paint.',
+                '• If a searched item isn\'t in the catalog yet, use "+ Add [Name]" to enter rate, unit, and presets, add to cart immediately, and save to catalog flagged as "Needs Review".\n'
+                '• Custom "Other" items in your cart can be tapped to edit name, quantity, unit, rate, description, or notes without deleting and re-adding.',
           ),
           _DocItem(
-            topic: 'Multi-Step Product Options & Pricing Matrix',
-            tag: 'CATALOG MATRIX',
+            topic: 'Cart Continuity, Round-Off & Post-Save Actions Sheet',
+            tag: 'COUNTER SPEED',
             details:
-                'Supports hierarchical product configurations (e.g., Size → Colour → Brand). The app computes exact prices based on the selected matrix (e.g. Paints: Red 1L vs Red 10L, or Cut-off Wheels: 4" Steel vs 14" Steel).',
-          ),
-          _DocItem(
-            topic: 'Quantity Quick-Add Chips (+1, +5, +6, +10, +12, +50)',
-            tag: 'SPEED CHECKOUT',
-            details:
-                'Tap quick-step buttons instead of opening the keyboard. Essential for hardware items sold in standard cartons, dozens, or bundles.',
-          ),
-          _DocItem(
-            topic: 'Draft Order Recovery (Zero Lost Bills)',
-            tag: 'RELIABILITY',
-            details:
-                'If you are preparing a large order and answer an incoming phone call or the app closes, your complete cart is saved automatically. Re-opening prompts: "Draft order restored".',
+                '• Your cart summary bar stays pinned even while typing in search.\n'
+                '• In Order Preview, tap the Grand Total to apply counter round-offs (or Reset anytime), toggle GST, Flat/% Discounts, and Extra Charges (loading/auto/cutting).\n'
+                '• Going back from Preview preserves adjusted GST/discount/charges cleanly in your cart.\n'
+                '• Immediately after saving a bill, a Counter Actions Sheet lets you record Paid Cash, Paid UPI, open UPI QR, Print 58mm, or Share in 1 tap.',
           ),
         ],
       ),
 
       // Section 4: Billing, Discounts & Tax Engine
       _DocSection(
-        title: '4. Billing, Discounts & Tax Engine',
-        subtitle: 'GST rates, flat/percent discounts, extra charges & grand total',
+        title: '4. Discounts, GST & Payment Controls',
+        subtitle: 'Tax rates, clamped discounts, extra charges & Advance Credit apply',
         icon: Icons.calculate_outlined,
         color: const Color(0xFF8B5CF6),
         items: [
           _DocItem(
-            topic: 'Tax & GST Calculation',
-            tag: 'GST ENGINE',
+            topic: 'GST, Clamped Discounts & Extra Charges',
+            tag: 'BILL ENGINE',
             details:
-                'Toggle "Add GST" on any bill. Select standard tax rates (5%, 12%, 18%, 28%) or enter a custom rate. The taxable value, GST amount, and grand total are calculated automatically and itemized on invoices.',
+                '• Add standard (5%, 12%, 18%, 28%) or custom GST rates.\n'
+                '• Apply Flat (₹) or Percentage (%) discounts — strictly clamped between ₹0 and bill total (0–100%) to prevent negative invoices.\n'
+                '• Itemize delivery, loading, cutting, or packing charges clearly on invoices.',
           ),
           _DocItem(
-            topic: 'Discounts (Flat ₹ or Percentage %)',
-            tag: 'DISCOUNTS',
+            topic: 'Record Payment with Full/50% Chips & Advance Adjust',
+            tag: 'PAYMENT DIALOG',
             details:
-                'Apply discounts as either Flat Rupee amounts (e.g. -₹150 off total) or Percentage (e.g. -5% for regular contractors). Taxes recalculate based on the post-discount taxable amount.',
-          ),
-          _DocItem(
-            topic: 'Additional Charges (Delivery, Loading, Cutting)',
-            tag: 'CHARGES',
-            details:
-                'Add custom charges with descriptions (e.g. Auto Delivery ₹200, Loading Hamali ₹100, Pipe Cutting ₹50). Each extra charge is clearly itemized on the printed invoice.',
+                'When recording payment on an open or completed order:\n'
+                '• Use "Full" or "50%" quick-fill chips for instant counter entry.\n'
+                '• If the customer holds existing Advance Credit, apply it directly onto the bill without creating duplicate Cash collection rows in daily reports.',
           ),
         ],
       ),
 
-      // Section 5: Fulfillment & Out-of-Stock Tracking
+      // Section 5: Fulfillment & Partial Closing
       _DocSection(
-        title: '5. Fulfillment & Out-of-Stock Tracking',
-        subtitle: 'Dual-linked counters, out-of-stock items, partial closing & repeat orders',
+        title: '5. Fulfillment, Shortages & Repeat Order',
+        subtitle: 'Dual-linked Given/Short counters, auto-save flush & billing only delivered items',
         icon: Icons.fact_check_outlined,
         color: const Color(0xFFEC4899),
         items: [
           _DocItem(
-            topic: 'Dual-Linked Fulfillment Controls (GIVEN ⇄ NOT GIVEN)',
+            topic: 'Dual-Linked Counters & Auto-Save Flush',
             tag: 'FULFILLMENT UI',
             details:
-                'Each order item features two synchronised counter cards:\n'
-                '• GIVEN: Number of units handed over to the customer.\n'
-                '• NOT GIVEN (SHORT): Number of units remaining.\n'
-                'Adjusting one automatically updates the other in real-time.',
+                'Adjusting GIVEN automatically updates NOT GIVEN (SHORT), with 1-tap chips ([All Given], [1 Short], [2 Short], [5 Short], [None Given]).\n'
+                'Pending counter changes flush automatically to SQLite whenever you tap Close Order, UPI QR, Record Payment, or press Back — eliminating lost updates.',
           ),
           _DocItem(
-            topic: '1-Tap Quick Adjustment Chips',
-            tag: 'SPEED CONTROLS',
+            topic: 'Closing Orders with Shortages (Strict Delivered Billing)',
+            tag: 'PARTIAL CLOSE',
             details:
-                'Instant adjustment chips above each item:\n'
-                '• [All Given]: Fulfills 100% of the ordered quantity.\n'
-                '• [1 Short], [2 Short], [5 Short]: Instantly marks standard shortage.\n'
-                '• [None Given]: Sets given to 0 when item is completely out of stock.',
-          ),
-          _DocItem(
-            topic: 'Out of Stock (Need to Procure) Handling',
-            tag: 'STOCK SHORTAGE',
-            details:
-                'When an order cannot be 100% fulfilled immediately:\n'
-                '• Enter the quantity given to the customer.\n'
-                '• The pending quantity is automatically marked as "Out of stock (need to procure)".\n'
-                '• Closing the order bills the customer ONLY for items actually delivered. Out-of-stock items remain in your shop Procurement List.',
-          ),
-          _DocItem(
-            topic: 'Order Closing Partial Settlement',
-            tag: 'ORDER CLOSING',
-            details:
-                'When closing an order with unfulfilled items, tapping "Close & Bill Delivered" closes the order, bills the customer strictly for the delivered units, and sends all unsupplied quantities to the shop Procurement List.',
+                'When unfulfilled units remain while closing a bill, choose between:\n'
+                '• Deliver All 100%: Marks remaining items given and bills the full order.\n'
+                '• Close & Bill Delivered: Bills the customer strictly for delivered quantities (adjusting subtotal, GST, discounts & total) and sends shortages to your Procurement List.',
+            tip:
+                'Marking items procured later in Procurement does NOT alter a closed bill or the customer\'s Khata balance. Bill newly arrived goods cleanly in a new order when handed over.',
           ),
           _DocItem(
             topic: '1-Tap "Repeat Order" (Duplicate Past Bill)',
             tag: 'PRODUCTIVITY',
             details:
-                'When a regular contractor asks for the exact same materials they took last week, open their past order and tap the "Repeat Order" (🔁) icon in the top bar. All items, specifications, and quantities load into a fresh cart in 1 second.',
+                'Open any past order and tap Repeat Order in the top bar to load all its items, variants, and quantities into a fresh cart in 1 second.',
           ),
         ],
       ),
 
-      // Section 6: Khata Book & Locked Read-Only Bills
+      // Section 6: Khata Book, Receipts & Dynamic QR
       _DocSection(
-        title: '6. Khata Book (Udhaar) & Locked Read-Only Bills',
-        subtitle: 'Immutable closed bills, receipt view, debt ageing & WhatsApp reminders',
+        title: '6. Khata Book (Udhaar), Statements & UPI QR',
+        subtitle: 'Search by location, Advance ₹ on settled accounts, WhatsApp & locked receipts',
         icon: Icons.account_balance_wallet_outlined,
         color: const Color(0xFFD97706),
         items: [
           _DocItem(
-            topic: 'Locked Read-Only Bills Once in Khata Book',
-            tag: 'AUDIT SECURITY',
+            topic: 'Search by Village/Location, Smart Sorting & Advance ₹',
+            tag: 'KHATA LIST',
             details:
-                'Once an order is closed and posted to Khata Book, it is permanently locked against modifications or tampering.\n'
-                'When viewing a customer\'s transactions in Khata Book, tapping on a bill opens an authentic read-only receipt view (styled like the WhatsApp receipt photo) clearly stating:\n'
-                '• Item names, quantities, and rates.\n'
-                '• Amounts collected outside via Cash or UPI with exact timestamps.\n'
-                '• Final balance due (Udhaar).',
+                '• Search Khata customers by Name, Phone Number, or Address/Village.\n'
+                '• Sort by Highest Due, Most Overdue (>30d), Recent Activity, or Name.\n'
+                '• Receive Advance Payments ("Advance ₹") even on settled ₹0 customer cards.\n'
+                '• Toggle "Send WhatsApp payment receipt" remembers your preference automatically.',
           ),
           _DocItem(
-            topic: 'Customer Khata Passbook (Dual-Tone Ledger)',
-            tag: 'PASSBOOK',
+            topic: 'Passbook, Advance Credit Settlement & Locked Bills',
+            tag: 'PASSBOOK SECURITY',
             details:
-                'Dedicated customer ledger screen:\n'
-                '• 🔴 YOU GAVE: Debit entries for delivered goods and manual credits.\n'
-                '• 🟢 YOU GOT: Credit entries for cash/UPI payments received.\n'
-                '• Running Balance calculated automatically after every entry.\n'
-                '• Quick action buttons for "+ YOU GAVE" and "+ YOU GOT".',
+                '• 🔴 YOU GAVE (Bills & Manual Udhaar) vs 🟢 YOU GOT (Cash/UPI/Cheque/Bank collections) with automatic running balance.\n'
+                '• Overpaying above due balance lets you either Cap at Due or record the surplus as Advance Credit (shown clearly as ADVANCE CREDIT on statements).\n'
+                '• Tapping closed bills opens locked read-only receipts preserving sequential customer bill numbers on both Share and 58mm Print.',
           ),
           _DocItem(
-            topic: 'Debt Ageing & Overdue Tracking (> 30 Days)',
-            tag: 'AGEING ALERT',
+            topic: 'WhatsApp Reminders, Market Summary & Balance-Due QR',
+            tag: 'COLLECTIONS',
             details:
-                'Tracks outstanding balances by age:\n'
-                '• Badges show exact overdue duration (e.g. ⚠️ 45 days overdue).\n'
-                '• Dashboard displays Total Market Udhaar and Overdue >30 Days metrics.\n'
-                '• 1-tap filter for "Overdue >30d" for prioritized collection follow-ups.',
-          ),
-          _DocItem(
-            topic: 'WhatsApp Reminders with Direct UPI Pay Link',
-            tag: 'WHATSAPP RECOVERY',
-            details:
-                'Tap "Remind" on any customer card to send an instant WhatsApp notice with an embedded UPI payment link. Contractors tap the link to open GPay/PhonePe with the exact amount pre-filled.',
-          ),
-          _DocItem(
-            topic: 'Download & Share Customer Statement PDF',
-            tag: 'PDF STATEMENT',
-            details:
-                'Generates an A4 PDF statement of account complete with Shop Header, GSTIN, chronological ledger table, running balance, and embedded Dynamic UPI QR code.',
-          ),
-          _DocItem(
-            topic: 'Dynamic NPCI UPI QR Code',
-            tag: 'SCAN & PAY',
-            details:
-                'Tap "UPI QR" on any bill. Generates a standard NPCI QR code containing your shop UPI ID and exact due amount. Customers scan with Google Pay, PhonePe, Paytm, or BHIM to pay instantly without typing numbers.',
+                '• Phone numbers with spaces, leading 0/00, or +91 normalize automatically for reliable WhatsApp links.\n'
+                '• Dynamic NPCI UPI QR codes on A4 PDFs, thermal receipts, and Customer Statements encode the exact remaining balance due.\n'
+                '• Share Market Udhaar Summary exports strictly the currently filtered list.',
           ),
         ],
       ),
 
-      // Section 7: Procurement Management & Godown Workflow
+      // Section 7: Procurement Management
       _DocSection(
-        title: '7. Procurement Management & Godown System',
-        subtitle: 'Out-of-stock items, mark as procured & godown purchasing list',
+        title: '7. Procurement List & Godown Purchasing',
+        subtitle: 'Order context, Group Similar Items, 4s Undo & WhatsApp buy-list sharing',
         icon: Icons.inventory_2_outlined,
         color: const Color(0xFF0284C7),
         items: [
           _DocItem(
-            topic: 'Centralized Procurement List Screen',
+            topic: 'Full Shortage Context & Order Jump',
             tag: 'GODOWN TRACKING',
             details:
-                'Aggregates every shortage across all active orders into a single purchase list:\n'
-                '• Grouped by product category (Paints, Hardware, Tools).\n'
-                '• Displays exact shortage quantity, customer name, order number, and creator.\n'
-                '• Live search bar to search by product name, customer, or order ID.',
+                'Each shortage displays product details, pending qty, customer name, location, order ID (#ORD-...), and date. Tap any card to jump directly to its Order Details.',
           ),
           _DocItem(
-            topic: '1-Tap "Mark as Procured" & "Mark All as Procured"',
-            tag: 'STOCK REPLENISHMENT',
+            topic: 'Group Similar Items, Mark Procured & 4-Second UNDO',
+            tag: 'WORKFLOW',
             details:
-                'When goods arrive from the distributor or warehouse:\n'
-                '• Tap "Mark Procured" on any item to clear it from the procurement list.\n'
-                '• Customer existing bills are strictly preserved and never inflated.\n'
-                '• When newly procured goods are given to the customer, you can create a fresh bill for those items as needed.',
+                '• Toggle "Group Similar Items" to combine matching shortages across multiple customers when buying at the market or godown.\n'
+                '• Mark individual items, grouped items, or Mark All as Procured — with an instant 4-second UNDO button if tapped by mistake.\n'
+                '• Share clean category-grouped or item-grouped buy-lists via WhatsApp.',
           ),
         ],
       ),
 
-      // Section 8: Notification & Reminder Engine
+      // Section 8: Delivery Partners & Tempo Settlements
       _DocSection(
-        title: '8. Automated Notifications & Alert Timers',
-        subtitle: 'Daily background reminders, procurement alerts & configurable timers',
+        title: '8. Delivery Partners & Tempo/Auto Ledger',
+        subtitle: 'Pay Per Box, Pay for Line, Advances & capped advance settlements',
+        icon: Icons.local_shipping_outlined,
+        color: const Color(0xFF0EA5E9),
+        items: [
+          _DocItem(
+            topic: 'Driver Passbook: Per Box, Line Fare & Advances',
+            tag: 'DELIVERY LEDGER',
+            details:
+                'Track tempo/auto partners and saved drop locations with 3 clear entry modes:\n'
+                '• Pay Per Box: Pick location, enter total boxes (calculates total accurately even for single-tier custom rates), and add notes.\n'
+                '• Pay for Line: Fixed full route fare (e.g., ₹700–₹1500).\n'
+                '• Give Advance / Pay Cash: Record bulk advances or payouts.',
+          ),
+          _DocItem(
+            topic: 'Smart Advance Recovery & Delete Guard',
+            tag: 'SETTLEMENT SAFETY',
+            details:
+                'Choose whether to cut earned trip pay from a driver\'s Advance Balance (Cut Full, Pay Full Cash, or Pay Later), with deductions safely capped at available earned/advance amounts.\n'
+                'Partners with an unsettled positive due or advance balance cannot be deleted until settled.',
+          ),
+        ],
+      ),
+
+      // Section 9: Notifications & Scheduling
+      _DocSection(
+        title: '9. Automated Notifications & Custom Reminders',
+        subtitle: 'Pending orders, procurement, closing report, Khata, backup & custom alerts',
         icon: Icons.notifications_active_outlined,
         color: const Color(0xFFD97706),
         items: [
           _DocItem(
-            topic: 'Daily Multi-Schedule Background Notifications',
-            tag: 'DAILY ALERTS',
+            topic: 'Complete Alert Categories & Schedules',
+            tag: 'ALERTS ENGINE',
             details:
-                'The app runs an automated notification scheduler sending reminders during business hours (default counter checks at 10:00 AM, 2:00 PM & 7:00 PM, procurement reminders at 9:30 AM & 5:30 PM, and day-end report at 9:00 PM):\n'
-                '• Pending Orders Alert: "You have X unclosed bills waiting at the counter."\n'
-                '• Procurement Alert: "X items need procurement. Tap to open Procurement List."',
-          ),
-          _DocItem(
-            topic: 'Configurable Notification Timers in Settings',
-            tag: 'CUSTOM TIMING',
-            details:
-                'In Shop Settings under NOTIFICATIONS & REMINDERS, customize:\n'
-                '• Preferred alert hours for pending orders, procurement reminders, and day-end reports.\n'
-                '• Enable / disable procurement alerts or pending order reminders.\n'
-                '• Price Caution Days (configure how many days before unverified product prices trigger a reminder).',
+                'Configure notification modes (Custom Times, Every 1 Hour, Every 2 Hours) and cloud-synced settings for:\n'
+                '• Pending Orders & Procurement reminders\n'
+                '• Daily Closing Report summary notification (excludes deleted bills)\n'
+                '• Market Price Caution (15–90 days)\n'
+                '• Overdue Khata Follow-up & Credit Limit alerts\n'
+                '• Driver / Delivery Partner reminders & Unpriced Item warnings\n'
+                '• Local Backup Reminders (tapping opens Storage Management)\n'
+                '• Custom Shop Reminders with custom title, note, time & weekdays.',
+            tip:
+                'If alarms delay on Android phones, open Settings > Autostart & Battery Saver Guide and set Battery to Unrestricted.',
           ),
         ],
       ),
 
-      // Section 9: Thermal Printing & PDF Invoices
+      // Section 10: Thermal Printing, PDF & Delivery Challan
       _DocSection(
-        title: '9. Thermal Printing & PDF Bills',
-        subtitle: '58mm thermal rolls, PDF invoices, and delivery challans',
+        title: '10. Thermal Printing (58mm) & PDF Invoices',
+        subtitle: 'Bluetooth receipts with UPI QR, A4 tax invoices & no-price Delivery Challan',
         icon: Icons.print_outlined,
         color: const Color(0xFF475569),
         items: [
           _DocItem(
-            topic: 'Direct Bluetooth Thermal Printer Support (58mm)',
-            tag: 'HARDWARE',
+            topic: '58mm Bluetooth Thermal Print, A4 PDF & Delivery Challan',
+            tag: 'PRINT & SHARE',
             details:
-                'Print clean, compact 2-inch (58mm) roll receipts directly to portable Bluetooth POS printers. Includes shop header, item table with quantities, GST breakdown, grand total, and visit again note.',
-          ),
-          _DocItem(
-            topic: 'Shareable PDF Invoices',
-            tag: 'DIGITAL BILLS',
-            details:
-                'Generate professional A4 PDF invoices complete with your Shop Name, Address, Phone, GSTIN, detailed line items, and your custom Digital Stamp / Authorized Signatory.',
-          ),
-          _DocItem(
-            topic: 'Delivery Challan (No-Price Dispatch Slip)',
-            tag: 'LOGISTICS',
-            details:
-                'When dispatching goods via auto, rickshaw, or helper, tap "Delivery Challan" to generate a dispatch slip showing items, quantities, and customer address with prices completely omitted.',
+                '• Thermal Print (58mm): Compact POS slip with shop info, sequential bill number, itemized totals, and balance-due QR.\n'
+                '• A4 PDF Invoice: Customer name, phone, address, GSTIN, Paid & Balance Due rows, Dynamic UPI QR, and Digital Stamp/Signature.\n'
+                '• Delivery Challan: Dispatch slip listing items, quantities, and delivery address with prices omitted.',
           ),
         ],
       ),
 
-      // Section 10: Analytics & Evening Reports
+      // Section 11: Evening Closing & Lifetime Analytics
       _DocSection(
-        title: '10. Analytics & Evening Reports',
-        subtitle: 'Top products, day-end closing report, WhatsApp to family',
+        title: '11. Evening Closing & Lifetime Business Report',
+        subtitle: 'Date stepping, Cash/UPI/Other breakdowns, FIFO DSO & 5 lifetime tabs',
         icon: Icons.analytics_outlined,
         color: const Color(0xFF059669),
         items: [
           _DocItem(
-            topic: 'Top Selling Products Analytics',
-            tag: 'BUSINESS INSIGHTS',
+            topic: 'Evening Closing Report (Any Date)',
+            tag: 'DAY-END REPORT',
             details:
-                'View your best-performing inventory filtered by Today, This Week, This Month, or All Time. Toggle sorting between Highest Quantity Sold and Highest Revenue Generated.',
+                'Use < and > arrows to check today or any past date. Displays net sales (excluding manual khata_debit entries), Cash / UPI / Other Collections / Credit (Udhaar) totals, itemized collection notes/modes, and 1-tap WhatsApp sharing.',
           ),
           _DocItem(
-            topic: 'Evening Shop Closing Report (Day-End WhatsApp)',
-            tag: 'CLOSING REPORT',
+            topic: 'Lifetime Business Report (5 Tabs) & Top Selling',
+            tag: 'ANALYTICS',
             details:
-                'At shop closing time (e.g. 9:30 PM), open the Evening Closing Report from the sidebar drawer. It automatically computes:\n'
-                '• Total Daily Turnover (₹)\n'
-                '• Breakdown by Cash (₹) vs UPI (₹) vs Udhaar (₹)\n'
-                '• Completed vs Pending Orders\n'
-                '• Top Selling Item of the Day\n'
-                '• 1-Click "Send Day-End Summary via WhatsApp" directly to family members.',
+                '• Financial Health: Turnover, collections, and FIFO Days Sales Outstanding (DSO).\n'
+                '• Customer Loyalty: Top debtors, overdue ageing & dormant customers.\n'
+                '• Products & Inventory: Top & least selling items (plus Today / Week / Month / All-Time view in Top Selling Products).\n'
+                '• Partner Leaderboard: Sales breakdown per family/staff device.\n'
+                '• Collections Ledger: Latest 100 payments searchable by name, phone, or location.',
           ),
         ],
       ),
 
-      // Section 11: Catalog & Excel Tools
+      // Section 12: Catalog Excel, Price List & Stale Confirmation
       _DocSection(
-        title: '11. Catalog & Excel Spreadsheet Tools',
-        subtitle: 'Bulk product upload, quantity step shortcuts & backup',
+        title: '12. Catalog Admin, Excel Export & Price List',
+        subtitle: 'Import/Export .xlsx, Needs Review, Confirm All stale rates & digital rate cards',
         icon: Icons.table_chart_outlined,
         color: const Color(0xFF6366F1),
         items: [
           _DocItem(
-            topic: 'Excel & CSV Catalog Import & Report Exports',
-            tag: 'BULK CATALOG',
+            topic: 'Excel/CSV Import, Catalog Export (.xlsx) & Stale Rate Batch Confirm',
+            tag: 'CATALOG TOOLS',
             details:
-                'Upload hardware items in bulk using Excel (.xlsx) or CSV files, handling item names, categories, units, and variant pricing matrices. Export business & customer reports cleanly to Excel and PDF.',
-          ),
-          _DocItem(
-            topic: 'Custom Quantity Step Shortcuts',
-            tag: 'CONFIG',
-            details:
-                'Configure global quick-add buttons in Shop Settings (e.g. +5, +6, +10, +12). Custom shortcuts can also be set for specific products.',
+                '• Bulk upload via .xlsx or .csv (safely parses currency formats like "Rs. 120", "INR 400", "₹ 1,250.50") or export your full product catalog via "Export Catalog (.xlsx)".\n'
+                '• Filter by "Needs Review" or "Old Rates >Xd", then verify single items or use "Confirm All" in 1 tap.\n'
+                '• Share customer-friendly PDF/WhatsApp Price Lists or publish Cloud Public Rate Cards.',
           ),
         ],
       ),
 
-      // Section 12: Shop Settings & Branding
+      // Section 13: Settings, Backups & Storage Management
       _DocSection(
-        title: '12. Shop Settings, Digital Stamp & Data Safety',
-        subtitle: 'Shop details, digital stamp, notification timers, language & safety',
+        title: '13. Shop Settings, Storage & DB Backup/Restore',
+        subtitle: 'Branding, Digital Stamp, Language, Storage Monitor & .db Backup/Restore',
         icon: Icons.settings_suggest_outlined,
         color: const Color(0xFF334155),
         items: [
           _DocItem(
-            topic: 'Branding: Name, Phone, Address, GSTIN & UPI ID',
+            topic: 'Branding, Language (English / తెలుగు) & Data Safety',
             tag: 'CUSTOMIZATION',
             details:
-                'Set your official shop contact information in Shop Settings. All values automatically appear on the top header, PDF invoices, thermal printouts, and UPI payment QR codes.',
+                'Set Shop Name, Phone, Address, GSTIN, UPI ID, and Authorized Signatory stamp, switch between English and తెలుగు anytime, or use protected History/Catalog/Factory resets with double confirmation.',
           ),
           _DocItem(
-            topic: 'Digital Stamp & Authorized Signatory',
-            tag: 'LEGAL BRANDING',
+            topic: 'Storage Management, Backup Timestamp & .db Restore',
+            tag: 'BACKUP & STORAGE',
             details:
-                'Configure your round stamp or signature line (e.g. "Authorized Signatory / For YKR Traders"). Automatically embedded at the bottom right of all PDF invoices.',
-          ),
-          _DocItem(
-            topic: 'Bilingual Interface (English & Telugu)',
-            tag: 'LOCALIZATION',
-            details:
-                'Switch the interface language between English and Telugu (తెలుగు) anytime from the menu without restarting the app.',
-          ),
-          _DocItem(
-            topic: 'Data Safety & Reset Controls',
-            tag: 'SAFETY CONTROLS',
-            details:
-                'Settings includes protected data safety controls:\n'
-                '• Clear Past Orders (keeps catalog and customer list safe)\n'
-                '• Clear Products Catalog (keeps orders safe)\n'
-                '• Reset All Shop Data (factory reset with double confirmation).',
+                'Open Storage Management from Settings or Backup Notifications to inspect database & cloud usage, view archive/cleanup audit logs, check your exact "Last backup" timestamp, export a full ".db" backup, or restore a ".db" backup with confirmation (also available from History).',
           ),
         ],
       ),

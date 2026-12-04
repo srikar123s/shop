@@ -1,187 +1,121 @@
 # Hardware Shop Operating System (Shop Wholesale & Shop Retail)
 
-A specialized, offline-first point-of-sale (POS), inventory procurement, and contractor ledger (Khata) management system tailored for family-run wholesale and retail hardware, building materials, and paint stores.
+An offline-first point-of-sale (POS), smart billing, godown procurement, delivery partner settlement, and contractor ledger (**Khata Book**) system tailored for family-run wholesale and retail hardware, paint, electrical, and building-material stores.
 
 ---
 
-## 📱 Dual Production APK Flavors
+## Dual Production APK Flavors
 
-The project compiles into two distinct production applications, designed to run side-by-side or independently:
+The project builds into two distinct production Android apps that can run side-by-side on the same device:
 
 | Application | APK File Name | Target Use Case | Architecture |
 |---|---|---|---|
-| **Shop Wholesale** | `app-wholesale-cloud-release.apk` | Multi-counter store management, contractor ledgers, family collaboration, godown procurement | SQLite + Real-time Cloud Sync + Family Device Pairing |
-| **Shop Retail** | `app-retail-local-release.apk` | Fast single-counter billing, walk-in customer checkout | Pure Standalone SQLite (Zero cloud overhead, 100% offline) |
+| **Shop Wholesale** | `app-wholesale-cloud-release.apk` | Multi-counter store collaboration, contractor Khata ledgers, procurement tracking, delivery partners, cloud sync | SQLite + Firebase Cloud Sync + Offline Sync Outbox + Family Pairing |
+| **Shop Retail** | `app-retail-local-release.apk` | Fast single-counter billing and walk-in checkout | Pure Standalone SQLite (`STANDALONE_LOCAL=true`, zero cloud overhead) |
 
 ---
 
-## 🛠️ Complete Feature Architecture
+## Complete Feature Architecture
 
-### 1. Dual Device Roles: Master & Partner (Family Collaboration)
-* **Master Device (👑)**: The primary phone that creates the shop profile, configures settings, and sets permissions.
-* **Partner Devices (👥)**: Family members (e.g., Srikar, Sridevi, Amma) connect using the shop's 6-character code (e.g. `SH-MG27`) or QR code.
-* **Interactive Approval**: Connecting partner devices require explicit one-tap approval on the Master Device before gaining access.
-* **Role Permissions**: Master Device can grant or revoke permissions:
-  * Allow Changing Unit Prices
-  * Allow Closing Counter Orders
-  * Allow Editing Quantity Step Shortcuts
-  * Allow Viewing Grand Totals
+### 1. Family Device Collaboration, Roles & Offline Sync Outbox
+* **Master Device (Owner)** & **Partner Devices**: Family members join via the 6-character Shop Code or QR code and require explicit Master approval before accessing synced shop data.
+* **5 Granular Device Permissions** (enforced at UI & action level):
+  * `canChangePrice`: Allow changing unit prices during billing.
+  * `canManageProducts`: Allow adding, editing, importing (`xlsx`/`csv`), confirming stale rates, toggling active state, or deleting catalog products. When locked, catalog write controls and FABs are hidden.
+  * `canCloseOrders`: Allow closing counter orders.
+  * `canChangeShortcuts`: Allow editing global/product quantity step shortcuts.
+  * `canViewBillTotals`: Allow viewing grand totals and counters.
+* **Resilient Sync Outbox Queue (`sync_outbox`)**: Offline changes queue locally with retry backoff, display a pending-count pill and `Retry` banner on Home when items await upload, flush automatically on app resume, and flush prior to manual **Upload & Sync** in Shop Sync.
 
----
+### 2. Home Dashboard, Saved Drafts & 1-Tap Walk-in
+* **1-Tap Walk-in Billing**: Direct hero action on Home to start a walk-in counter bill immediately without mandatory phone/address entry.
+* **Saved Draft Orders Banner & Customer Draft Badges**: Non-empty carts persist per customer in local preferences (`DraftOrderService`), appear in the **Saved Draft Orders** card on Home, and show `Draft (X items)` pills in Customer Selection so carts are never lost across calls or restarts.
+* **Live Counter KPIs**:
+  * **Pending Orders Card**: Live count of open orders with overdue `>3 days` warning badges.
+  * **Procurement Card**: Live count of shortages queued for procurement.
+  * **Market Price Caution Banner**: Warns when catalog rates have exceeded the configured freshness window (15–90 days, default 30) and links directly to stale items.
+  * **Manage Products Review Indicator**: Highlights quick-added `"Other"` items waiting for rate/category review.
+* **Family Attribution**: Every order tracks `taken_by` across Recent Orders, Order Details, and History.
 
-### 2. Live Dashboard & Counter Status
-* **Pending Orders Card**:
-  * Displays the live count of open counter orders.
-  * Highlights overdue orders with an amber/red `>3 days ⚠️` badge and note: *"X need immediate close"*.
-  * Tapping navigates directly to the History screen pre-filtered by `Pending / Open`.
-* **Procurement Card**:
-  * Displays the live count of items needing distributor procurement or godown fetching (*"X to Procure"* or *"All fulfilled 🎉"*).
-  * Tapping navigates directly to the Procurement List screen.
-* **Price Volatility Alert**:
-  * In volatile market conditions, items whose prices haven't been reviewed within configurable days (default 30 days) trigger an alert banner below the header.
-  * Tapping navigates directly to **Manage Products**.
-* **Review Indicator on Manage Products**:
-  * Amber badge highlights when items were added on-the-fly and need price/option review.
+### 3. Smart Billing, Customer Rate Memory & Voice/Telugu Search
+* **Customer-Specific Last Completed Rate Memory**: Automatically looks up the latest **completed/closed** delivered rate charged to each returning customer (per product, variant, and unit), pre-fills **Last Rate** in product selection, shows the catalog **Max** rate with **1-tap `Use Max` / `Use Last` chips**, and alerts when catalog Max prices were raised since the customer's last bill.
+* **Hierarchical Variant Matrix & Bulk Selection**: Supports multi-step configurations (e.g., Size → Colour → Brand) with unit conversions and combination-specific prices.
+* **Bilingual Catalog & Reverse Telugu Search**: Switch seamlessly between English and Telugu (`తెలుగు`), search in either English or Telugu script (e.g., typing Telugu terms such as `పెయింట్స్` matches `Paints` across Product Selection, Price List, and Product Admin), and search by category or product name.
+* **Voice Search AI**: Microphone search on products, price list, admin catalog, customers, Khata, and History.
+* **Cart Continuity, `"Other"` Item Editing & Quick Catalog Creation**: Persistent cart summary bar stays visible during searches; custom `"Other"` items support unit, rate, description, notes, and in-cart editing while flagging new items with `needs_review = 1`.
+* **Taxes, Discounts, Round-Off & Post-Save Counter Sheet**:
+  * Bill Engine supports custom GST rates (`5%`, `12%`, `18%`, `28%`, or custom), Flat `₹` or `%` discounts (clamped safely to prevent negative totals), and itemized extra charges (Delivery, Loading, Cutting).
+  * `OrderPreviewScreen` includes rounded/exact Grand Total editing with a 1-tap Reset, syncs charges back when returning to edit items, and opens a **Post-Save Counter Actions Sheet** (`Paid Cash`, `Paid UPI`, `UPI QR`, `Print 58mm`, `Share`, `Done`) right after saving.
 
----
+### 4. Auto-Saved Fulfillment & Partial-Delivery Billing
+* **Dual-Linked Fulfillment Counters (`GIVEN ⇄ NOT GIVEN / SHORT`)**: Synchronized counters with 1-tap chips (`All Given`, `1 Short`, `2 Short`, `5 Short`, `None Given`).
+* **Guaranteed Auto-Save Flush**: Pending fulfillment changes auto-flush immediately before closing an order, opening UPI QR, recording payments, or pressing Back (`PopScope`).
+* **Fair Partial Closing & Procurement Isolation**:
+  * Closing an order with unfulfilled items gives two explicit choices: **Deliver All 100%** or **Close & Bill Delivered** (bills the customer strictly for delivered quantities, recalculating GST/discounts/total accordingly).
+  * Unfulfilled shortages are placed on the **Procurement List**.
+  * **Strict Ledger Separation**: Marking items as procured in Procurement only updates purchasing checklists and **never mutates closed customer bills or Khata balances**.
+* **1-Tap Repeat Order & Payment Helpers**: Duplicate past bills into a new cart in 1 tap; record payments with `Full` / `50%` quick chips or apply existing customer **Advance** credit (`applyCustomerAdvanceToOrder`) without double-counting cash inflows.
 
-### 3. Order Creation, Search & Auto-Cataloging
-* **Case-Insensitive Search**: Matches uppercase and lowercase queries equally (e.g., `paint`, `Paint`, `PAINT`).
-* **Inline Auto-Cataloging**:
-  * When a customer requests an unlisted item, typing the name displays an instant button: **"Add [Item] to Cart & Catalog"**.
-  * The item is added to the cart and saved into the SQLite product catalog with a `needs_review = 1` flag.
-* **Voice Search AI**:
-  * 1-tap microphone button supporting Telugu, Hindi, and English.
-  * Audio waveform visualization with automatic query triggering upon speech silence.
-* **Hierarchical Option Matrix**:
-  * Handles multi-step variations (Size → Colour → Brand) with combination-specific pricing (e.g. Paints: Red 1L vs Red 10L; Cut-off wheels: 4-inch vs 14-inch).
-* **Speed Quantity Chips**:
-  * Quick-tap buttons (`+1`, `+5`, `+6`, `+10`, `+12`, `+50`, `+100`) for carton, dozen, and bulk pack sizes.
-* **Draft Auto-Recovery**:
-  * Active carts are preserved across unexpected phone calls or app restarts with instant restoration.
+### 5. Procurement Management
+* **Rich Shortage Context**: Each procurement card displays product specs, pending quantity, customer name, location, order ID (`#ORD-...`), and date; tapping opens the underlying order.
+* **Group Similar Items & Undo**: Toggle **Group Similar Items** to combine demand across orders, mark individual or grouped items as procured with a **4-second `UNDO` bar**, mark all procured with confirmation, or share categorized market buy-lists.
 
----
+### 6. Khata Book (Contractor Ledgers), Locked Receipts & PDF/QR
+* **Search, Sort & Quick Settlement**: Filter/sort accounts by `Highest`, `Overdue (>30d)`, `Recent`, or `Name`; search by customer name, phone, or village/location; accept **Advance ₹** even on settled (`₹0`) accounts with optional persisted WhatsApp receipt opt-in.
+* **Immutable Closed Bills & Read-Only Receipts**: Closed bills posted to Khata are locked and open in an authentic receipt view preserving sequential customer bill numbers (`customerBillNumber`) on Share and 58mm Thermal Print.
+* **Advance Detection & Overdue Ageing**: Detects overpayments to let you either cap at the due balance or credit the surplus as customer advance (`ADVANCE CREDIT`), and flags overdue accounts (`>30d`).
+* **Smart WhatsApp & Dynamic UPI QR**: Normalizes Indian/international phone numbers (`0`, `00`, `+91`, spaces) for direct `wa.me` links, embeds NPCI UPI QR codes encoded with the exact remaining **balance due** on A4 invoices, thermal receipts, and A4 Customer Statements, and exports filtered **Market Udhaar Summary** PDFs.
 
-### 4. Fulfillment & Intentional Less Stock (90/10 Shortage Cutting)
-* **Dual-Linked Fulfillment Controls**:
-  * Each order item features synchronized **GIVEN** and **NOT GIVEN (SHORT)** counters. Adjusting one immediately recalculates the other.
-* **1-Tap Quick Fulfillment Chips**:
-  * `[All Given]`: Fulfills 100% of ordered units.
-  * `[1 Short]`, `[2 Short]`, `[5 Short]`: Instantly sets common shortage quantities.
-  * `[None Given]`: Sets given quantity to 0 when stock is completely unavailable.
-* **"✂ Finalize at X (Don't Procure / Cut Shortage)"**:
-  * Solves the practical scenario where the shop intentionally delivers fewer items (e.g., customer ordered 12, counter delivers 7 and agrees not to supply the remaining 5).
-  * Sets both `quantity_ordered` and `quantity_given` to the delivered amount (e.g. 7).
-  * Drops the shortage from godown procurement.
-  * Recalculates the bill subtotal, taxes, and grand total strictly for the delivered units.
-* **Order Closing Partial Settlement**:
-  * Closing an order with partial items prompts: *"Adjust Bill for Given Items & Close"*.
-  * Persists on-screen counters, drops remaining godown shortages, and locks the bill to match delivered items with zero discrepancies.
-* **1-Tap Repeat Order (🔁)**:
-  * Duplicates a past bill with all item specifications into a new active cart in 1 second.
+### 7. Delivery Partners & Settlements
+* Manage fleet/auto drivers and saved drop locations in [delivery_partners_screen.dart](file:///c:/Users/srikar/Downloads/all%20projects/shop/lib/screens/delivery_partners_screen.dart) and [delivery_partner_passbook_screen.dart](file:///c:/Users/srikar/Downloads/all%20projects/shop/lib/screens/delivery_partner_passbook_screen.dart).
+* Supports **Pay Per Box** (location, box count, custom rate), **Pay for Line** (fixed route fare), **Give Advance / Pay Cash**, smart advance-cut settlement (`cut_full`, `pay_full`, `pay_later`, capped at earned vs advance balance), and deletion protection while a partner has an unsettled balance.
 
----
+### 8. Evening Closing, Lifetime Analytics & Order History
+* **Evening Closing Report**: Browse any date (`<` / `>`), review sales excluding manual `khata_debit` adjustments, inspect Cash / UPI / Other Collections / Udhaar breakdowns plus collection notes/modes, and share 1-tap day-end WhatsApp summaries.
+* **Lifetime Business Report (5 Tabs)**:
+  * **Financial Health**: Lifetime turnover, collections, net due, and accurate FIFO **Days Sales Outstanding (DSO)**.
+  * **Customer Loyalty & Ageing**: Top debtors, overdue ageing buckets, and dormant accounts.
+  * **Products & Inventory**: Top-selling & least-selling inventory (`Top Selling` supports Today / Week / Month / All Time by Qty or Revenue).
+  * **Partner Leaderboard**: Sales attributed per family/staff member.
+  * **Collections Ledger**: Searchable recent `(latest 100)` payments by name, phone, or location.
+* **Scalable Order History**: SQL-pushed status/date filters, normalized multi-format phone search, monthly order totals, and safe `.db` restore confirmation.
 
-### 5. Procurement Management & Godown Workflow
-* **Centralized Procurement Screen**:
-  * Aggregates shortages and non-catalog items across all active orders into a single list.
-  * Grouped by category (Paints, Hardware, Tools) with customer names, order IDs, and creator attribution.
-* **1-Tap "Mark as Procured"**:
-  * Individual item mark-as-procured and bulk *"Mark All as Procured"*.
-  * Automatically updates order line items to delivered and marks orders completed when all items arrive.
-* **✂ Cut Shortage from Procurement**:
-  * Drop unfulfillable items directly from the procurement screen when distributors run out of stock; automatically recalculates customer bills.
+### 9. Catalog Excel Tools, Price List, Notifications & Storage Backups
+* **Price List & Public Rate Card**: Filter recently changed rates, share PDF/WhatsApp price lists, or publish cloud rate cards.
+* **Excel Catalog Tools (`xlsx` / `csv`)**: Currency-safe rate parsing (`Rs.`, `INR`, `₹`), **Export Catalog (`.xlsx`)**, `Needs Review` & `Old Rates` filters, and **Confirm All** batch stale-rate verification.
+* **Notifications Engine**: Configurable schedules (`Custom Times`, `Hourly`, `Every 2 Hours`) for Pending Orders, Procurement, Daily Closing Report, Market Price Caution (`15–90d`), Overdue Khata Follow-up, Credit Limit alerts, Driver reminders, Unpriced Items, Scheduled Backups (tapping opens **Storage Management**), and Custom Reminders, plus Autostart/Battery Saver guidance.
+* **Storage Management & Local Backups**: Monitor cloud/local storage, view cleanup archives & audit logs, see `Last backup` timestamp, download `.db` backups, and restore `.db` backups with double confirmation.
 
 ---
 
-### 6. Khata Book (Contractor Ledgers) & Locked Read-Only Receipts
-* **Locked Read-Only Bills**:
-  * Closed orders posted to Khata Book are permanently immutable.
-  * Tapping a bill from Khata Book opens a read-only receipt view (matching the WhatsApp receipt layout) clearly displaying items, rates, taxes, and collected amounts (Cash or UPI outside) with exact timestamps.
-* **Price Validation & Discount Safeguards**:
-  * Mandatory price enforcement: prevents closing orders or sharing receipts if any line item has zero or missing prices.
-  * Strict discount clamping: non-negative values only, capped at the bill subtotal, with 0-100% boundary check for percentages to prevent negative totals.
-* **Advance Payment Detection & Settlement**:
-  * Prevents taking excess payments without clear accounting consent.
-  * When a customer pays more than their outstanding balance, the app displays a prominent amber banner showing the current due and surplus amount.
-  * Gives the merchant two explicit options: **Cap Payment at Due** or **Accept Surplus as Advance Credit** (which auto-settles against future bills and annotates the WhatsApp receipt).
-* **Excel Customer Import with Multi-Phone Support**:
-  * Import customer databases directly from Excel `.xlsx` / `.xls` spreadsheets.
-  * Automatically parses and links multiple phone numbers per customer (comma, slash, or space-separated) and initial debit/credit balances.
-* **Dual-Tone Ledger (Passbook)**:
-  * 🔴 **YOU GAVE**: Debit entries for credit bills and manual loans.
-  * 🟢 **YOU GOT**: Credit entries for cash/UPI/cheque collections.
-  * Running balance updated after every transaction.
-* **Debt Ageing & Overdue Tracking**:
-  * Badges indicate pending debt duration (e.g. `⚠️ 45 days overdue`).
-  * 1-tap filter for accounts overdue >30 days.
-* **WhatsApp Reminders with Direct UPI Payment Link**:
-  * Sends reminders with a pre-filled UPI payment link (`upi://pay?pa=...&am=...`). Customers tap the link to open PhonePe/GPay with the exact amount pre-filled.
-* **Reports & Dynamic QR**:
-  * Generates A4 Customer Statement PDFs with embedded Dynamic UPI QR codes.
-  * Generates a 1-page Market Udhaar Summary PDF.
-  * NPCI-compliant dynamic UPI QR code generation on any bill.
+## Database Architecture (SQLite)
+
+Powered by `sqflite` (`DatabaseHelper` + DAOs) with UUID `cloud_id` sync metadata and soft deletes (`deleted_at`):
+* `customers`: Customer profiles, normalized multi-phone entries, addresses, credit limits, active state.
+* `products` & `product_options`: Catalog items, JSON pricing/unit configurations, multi-step options, review flags, and `price_updated_at`.
+* `orders`, `order_items`, & `order_item_options`: Order headers (`status`, `estimate_total`, `paid_amount`, `payment_mode`, `taken_by`, `notes` JSON breakdown), line items (`quantity_ordered`, `quantity_given`, `procurement_status`, `product_snapshot`), and selected options.
+* `customer_payments`: Cash, UPI, cheque, bank transfer collections, and manual Udhaar ledger entries.
+* `price_changes`: Historical catalog rate changes for audit & Price List highlights.
+* `delivery_partners`, `delivery_locations`, & `delivery_transactions`: Per-Box, Line, and Advance/Payout ledger entries.
+* `sync_outbox`, `storage_archives`, & `storage_audit_logs`: Offline sync queue with retry backoff and storage archive tracking.
 
 ---
 
-### 7. Background Notifications & Granular Multi-Slot Timers
-* **Granular Category-Specific Timing in Shop Settings**:
-  * **Pending Orders**: Merchants can set custom alert times per day (e.g. 10:00 AM, 02:00 PM, 07:00 PM) with 1-tap `[+ Add Time]` chips and time pickers, or switch to automated interval mode (`Every 1 Hour` or `Every 2 Hours` during active shop hours).
-  * **Procurement List**: Configure arbitrary custom alert times per day (e.g. 09:30 AM, 05:30 PM) for godown stock replenishment reminders.
-  * **Daily Business Closing Report**: Schedule exact day-end closing notification time (e.g. 09:00 PM) summarizing today's turnover, completed bills, and cash/UPI collections.
-  * **Market Price Caution**: Customizable threshold (15, 30, 45, 60, 90 days) alerting when product rates have not been reviewed against market condition changes.
-  * **Instant Test Notification**: One-tap test button sends immediate test notifications to verify local channel delivery.
+## Building APKs & Verification
 
----
-
-### 8. Receipts, Invoicing & Logistics
-* **Thermal POS Printing (58mm / 80mm)**: Direct printing to portable Bluetooth printers.
-* **A4 PDF Tax Invoices**: Full GSTIN, itemized rates, taxes, and digital stamp/signature.
-* **Delivery Challan**: Generates dispatch slips with quantities and delivery addresses while omitting prices.
-
----
-
-### 9. Analytics & Day-End Closing Reports
-* **Top Selling Products**: Real-time sales statistics by Today, Week, Month, or All Time (sorted by Quantity or Revenue).
-* **Evening Shop Closing Report**: Computes daily turnover, payment breakdown (Cash vs UPI vs Udhaar), completed vs pending bills, and generates a 1-tap WhatsApp summary for family members.
-
----
-
-## 🗄️ Database Architecture (SQLite)
-
-Local database powered by `sqflite` with robust table structures:
-* `products`: Product catalog with combination configurations, pricing, and `needs_review` flag.
-* `product_options`: Step configurations (Size, Colour, Brand).
-* `orders`: Order header, customer snapshot, status (`PENDING`, `PARTIALLY COMPLETED`, `COMPLETED`, `CLOSED`), payment details, notes (JSON breakdown), and attribution (`taken_by`).
-* `order_items`: Line items with ordered quantity, given quantity, unit, status, and JSON `product_snapshot`.
-* `order_item_options`: Selected option key-value pairs per item.
-* `customers`: Customer profiles, phone numbers, credit limits, and addresses.
-* `customer_payments`: Khata credit/payment transaction history.
-
----
-
-## 🚀 Building & Generating APKs
-
-Run the automated build script from the workspace root:
+Build both signed flavors (requires `android\key.properties`; copy from `android\key.properties.example`):
 
 ```cmd
 .\build_both_apks.bat
 ```
 
-### Build Script Actions:
-1. Stops background Gradle daemons to prevent Windows file-locking.
-2. Builds **App 1: Shop Wholesale** (`app-wholesale-cloud-release.apk`) with cloud sync enabled.
-3. Cleans intermediate jars and compiles **App 2: Shop Retail** (`app-retail-local-release.apk`) in pure offline standalone mode.
-4. Cleans all legacy build outputs, `.sha1` hashes, and duplicate APKs.
-5. Leaves strictly the two official APKs in `build\app\outputs\flutter-apk\`.
+Outputs placed in `build\app\outputs\flutter-apk\`:
+1. `app-wholesale-cloud-release.apk` (Cloud Sync flavor)
+2. `app-retail-local-release.apk` (Standalone Local flavor via `--dart-define=STANDALONE_LOCAL=true`)
 
----
-
-## 🧪 Testing & Verification
-
-Run tests and static analysis:
+Run static analysis and automated tests:
 
 ```cmd
 flutter analyze
-flutter test
+flutter test --no-pub
 ```
