@@ -510,4 +510,107 @@ void main() {
     expect(find.text('₹ 1000.00'), findsWidgets);
     expect(find.text('Use Last'), findsOneWidget);
   });
+
+  testWidgets(
+      'BulkProductOptionsScreen highlights raised Max rate after last bill and supports inline custom rate editing',
+      (WidgetTester tester) async {
+    final product = Product(
+      id: 11,
+      name: 'Primer Bucket',
+      category: 'Paints',
+      isActive: true,
+      priceUpdatedAt: DateTime(2026, 11, 25), // Raised AFTER customer's last bill
+      configuration: const ProductConfiguration(
+        steps: [
+          ProductStep(
+            key: 'size',
+            label: 'Size',
+            type: 'select',
+            values: ['10L'],
+          ),
+        ],
+        defaultUnit: 'Piece',
+        unitOptions: ['Piece'],
+        variantPrices: {
+          '10L': 580.0,
+        },
+      ),
+    );
+
+    final history = CustomerRateHistory.fromEntriesNewestFirst([
+      CustomerRateEntry(
+        productId: 11,
+        itemName: 'Primer Bucket',
+        unit: 'Piece',
+        options: const {'size': '10L'},
+        rate: CustomerLastRate(
+          unitPrice: 460.0,
+          orderDate: DateTime(2026, 11, 20),
+          unit: 'Piece',
+        ),
+      ),
+    ]);
+
+    List<DraftOrderItem>? returnedItems;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          DefaultMaterialLocalizations.delegate,
+          DefaultWidgetsLocalizations.delegate,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () async {
+                returnedItems = await Navigator.push<List<DraftOrderItem>>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => BulkProductOptionsScreen(
+                      product: product,
+                      customerRateHistory: history,
+                    ),
+                  ),
+                );
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    // Auto-fills ₹460.00, while highlighting Max raised ↑ ₹580
+    expect(find.text('₹460.00 / Piece'), findsOneWidget);
+    expect(find.text('Max raised ↑ ₹580'), findsOneWidget);
+    expect(find.byIcon(Icons.trending_up_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.edit_outlined), findsOneWidget);
+
+    // Tap rate row to open inline custom rate dialog and set middle price ₹520
+    await tester.tap(find.text('₹460.00 / Piece'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Custom Rate per Piece (₹)'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, '520');
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+
+    // Row updates to ₹520.00 and offers quick switches back to either ₹460 or ₹580
+    expect(find.text('₹520.00 / Piece'), findsOneWidget);
+    expect(find.text('Last: ₹460'), findsOneWidget);
+    expect(find.text('Max raised ↑ ₹580'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(InkWell, '+10').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ADD ITEM (1)'));
+    await tester.pumpAndSettle();
+
+    expect(returnedItems, isNotNull);
+    expect(returnedItems!.single.unitPrice, 520.0);
+  });
 }

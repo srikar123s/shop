@@ -66,6 +66,54 @@ extension DatabaseKhataDao on DatabaseHelper {
     }));
   }
 
+  /// Applies existing customer advance credit onto [orderId] without creating
+  /// a duplicate cash row in `customer_payments`.
+  Future<void> applyCustomerAdvanceToOrder({
+    required int orderId,
+    required double advanceAmount,
+  }) async {
+    if (advanceAmount <= 0.001) return;
+    final db = await database;
+    await db.transaction((txn) async {
+      final rows =
+          await txn.query('orders', where: 'id = ?', whereArgs: [orderId]);
+      if (rows.isEmpty) return;
+      final total = (rows.first['estimate_total'] as num?)?.toDouble() ?? 0.0;
+      final prevPaid = (rows.first['paid_amount'] as num?)?.toDouble() ?? 0.0;
+      final due = (total - prevPaid).clamp(0.0, double.infinity);
+      final applied = advanceAmount.clamp(0.0, due);
+      if (applied <= 0.001) return;
+
+      final newPaid = (prevPaid + applied).clamp(0.0, total);
+      final existingMode =
+          (rows.first['payment_mode'] as String?)?.trim().toLowerCase() ?? '';
+      final resolvedMode = (prevPaid > 0.001 &&
+              existingMode.isNotEmpty &&
+              existingMode != 'unpaid' &&
+              existingMode != 'khata' &&
+              existingMode != 'advance')
+          ? 'split'
+          : 'Advance';
+      final newStatus =
+          newPaid >= total - 0.001 ? 'paid' : (newPaid > 0 ? 'partial' : 'unpaid');
+
+      await txn.update(
+        'orders',
+        {
+          'paid_amount': newPaid,
+          'payment_status': newStatus,
+          'payment_mode': resolvedMode,
+          'updated_at': DateTime.now().toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [orderId],
+      );
+    });
+    unawaited(ShopSyncService.instance.syncOrder(orderId).catchError((e) {
+      debugPrint('Error syncing order in applyCustomerAdvanceToOrder: $e');
+    }));
+  }
+
   Future<void> recordCustomerKhataPayment({
     required int customerId,
     required double amount,

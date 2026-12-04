@@ -44,10 +44,12 @@ class VoiceSearchService {
     if (!context.mounted) return null;
 
     if (!available) {
+      final isTe = Localizations.localeOf(context).languageCode == 'te';
       TopNotificationService.showTopNotification(
         context: context,
-        message:
-            'Voice recognition not available. Please grant microphone permission.',
+        message: isTe
+            ? 'వాయిస్ శోధన అందుబాటులో లేదు. మైక్రోఫోన్ అనుమతి ఇవ్వండి.'
+            : 'Voice recognition not available. Please grant microphone permission.',
         isError: true,
       );
       return null;
@@ -285,7 +287,13 @@ class _VoiceSearchDialogState extends State<_VoiceSearchDialog>
             Text(
               _recognizedText.isNotEmpty
                   ? '"$_recognizedText"'
-                  : (_isListening ? 'Listening... Speak now' : 'Tap mic to speak'),
+                  : (_isListening
+                      ? (widget.initialLocale.startsWith('te')
+                          ? 'వింటోంది... ఇప్పుడు మాట్లాడండి'
+                          : 'Listening... Speak now')
+                      : (widget.initialLocale.startsWith('te')
+                          ? 'మాట్లాడటానికి మైక్ నొక్కండి'
+                          : 'Tap mic to speak')),
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 16,
@@ -314,7 +322,9 @@ class _VoiceSearchDialogState extends State<_VoiceSearchDialog>
                 ),
                 onPressed: () => _submit(_recognizedText.trim()),
                 icon: const Icon(Icons.check, size: 18),
-                label: const Text('SEARCH NOW'),
+                label: Text(widget.initialLocale.startsWith('te')
+                    ? 'ఇప్పుడే వెతకండి'
+                    : 'SEARCH NOW'),
               ),
           ],
         ),

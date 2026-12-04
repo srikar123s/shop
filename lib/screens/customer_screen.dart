@@ -10,6 +10,7 @@ import 'package:shop/repositories/customer_repository.dart';
 import 'package:shop/repositories/order_repository.dart';
 import 'package:shop/repositories/product_repository.dart';
 import 'package:shop/screens/product_selection_screen.dart';
+import 'package:shop/services/draft_order_service.dart';
 import 'package:shop/services/excel_customer_service.dart';
 import 'package:shop/services/top_notification_service.dart';
 import 'package:shop/services/voice_search_service.dart';
@@ -66,6 +67,7 @@ class _CustomerScreenState extends State<CustomerScreen> {
   }
 
   Map<int, double> _customerBalances = {};
+  Map<int, int> _draftCountsByCustomerId = {};
 
   Future<void> _loadCustomers({bool resetLimit = false}) async {
     if (resetLimit) {
@@ -80,6 +82,8 @@ class _CustomerScreenState extends State<CustomerScreen> {
       final hasMore = rawData.length > _currentLimit;
       final data = hasMore ? rawData.take(_currentLimit).toList() : rawData;
       final khataList = await DatabaseHelper.instance.getCustomerKhataList();
+      final draftCounts =
+          await DraftOrderService().getDraftItemCountsByCustomer();
       final balances = <int, double>{};
       for (final item in khataList) {
         final cid = item['customer_id'] as int?;
@@ -93,6 +97,7 @@ class _CustomerScreenState extends State<CustomerScreen> {
         _customers = data;
         _hasMoreCustomers = hasMore;
         _customerBalances = balances;
+        _draftCountsByCustomerId = draftCounts;
         _loading = false;
       });
     } catch (e, stack) {
@@ -113,7 +118,7 @@ class _CustomerScreenState extends State<CustomerScreen> {
     try {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['xlsx', 'xls', 'csv'],
+        allowedExtensions: ['xlsx', 'csv'],
       );
       if (result == null || result.files.isEmpty || result.files.first.path == null) {
         return;
@@ -569,6 +574,8 @@ class _CustomerScreenState extends State<CustomerScreen> {
   }
 
   Future<void> _proceedWithCustomer(Customer customer) async {
+    final isWalkIn =
+        customer.name.trim().toLowerCase() == 'walk-in customer';
     final cleanP =
         customer.phone?.replaceAll(RegExp(r'[^0-9]'), '').trim() ?? '';
     final hasValidName = customer.name.trim().isNotEmpty &&
@@ -577,7 +584,7 @@ class _CustomerScreenState extends State<CustomerScreen> {
     final hasValidLocation =
         customer.address != null && customer.address!.trim().isNotEmpty;
 
-    if (!hasValidName || !hasValidPhone || !hasValidLocation) {
+    if (!isWalkIn && (!hasValidName || !hasValidPhone || !hasValidLocation)) {
       final nameCtrl = TextEditingController(text: customer.name.trim());
       final phoneCtrl = TextEditingController(text: customer.phone ?? '');
       final addressCtrl = TextEditingController(text: customer.address ?? '');
@@ -721,7 +728,7 @@ class _CustomerScreenState extends State<CustomerScreen> {
     }
 
     if (!mounted) return;
-    Navigator.push(
+    await Navigator.push(
       context,
       MaterialPageRoute<void>(
         builder: (_) => ProductSelectionScreen(
@@ -731,6 +738,7 @@ class _CustomerScreenState extends State<CustomerScreen> {
         ),
       ),
     );
+    if (mounted) await _loadCustomers();
   }
 
   @override
@@ -866,9 +874,13 @@ class _CustomerScreenState extends State<CustomerScreen> {
                       visualDensity: VisualDensity.compact,
                     ),
                     onPressed: () async {
-                      // Fast 1-tap Walk-in Counter Customer
-                      var walkIn = _customers.cast<Customer?>().firstWhere(
-                            (c) => c?.name.toLowerCase() == 'walk-in customer',
+                      // Fast 1-tap Walk-in Counter Customer (queries DB, not only loaded page)
+                      final candidates = await widget.customerRepository
+                          .searchCustomers('Walk-in Customer', limit: 10);
+                      var walkIn = candidates.cast<Customer?>().firstWhere(
+                            (c) =>
+                                c?.name.trim().toLowerCase() ==
+                                'walk-in customer',
                             orElse: () => null,
                           );
                       walkIn ??= await widget.customerRepository.createCustomer(
@@ -876,7 +888,7 @@ class _CustomerScreenState extends State<CustomerScreen> {
                         phone: 'Counter Sale',
                       );
                       if (!context.mounted) return;
-                      Navigator.push(
+                      await Navigator.push(
                         context,
                         MaterialPageRoute<void>(
                           builder: (_) => ProductSelectionScreen(
@@ -886,6 +898,7 @@ class _CustomerScreenState extends State<CustomerScreen> {
                           ),
                         ),
                       );
+                      if (mounted) await _loadCustomers();
                     },
                     icon: const Icon(Icons.flash_on_rounded,
                         size: 16, color: Color(0xFFD97706)),
@@ -1137,6 +1150,31 @@ class _CustomerScreenState extends State<CustomerScreen> {
                                           }
                                           return const SizedBox.shrink();
                                         },
+                                      ),
+                                    if (customer.id != null &&
+                                        (_draftCountsByCustomerId[customer.id!] ??
+                                                0) >
+                                            0)
+                                      Container(
+                                        margin: const EdgeInsets.only(top: 4),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 7, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFFEF3C7),
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                          border: Border.all(
+                                              color: const Color(0xFFF59E0B),
+                                              width: 0.8),
+                                        ),
+                                        child: Text(
+                                          'Draft (${_draftCountsByCustomerId[customer.id!]} items)',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w800,
+                                            color: Color(0xFF92400E),
+                                          ),
+                                        ),
                                       ),
                                   ],
                                 ),

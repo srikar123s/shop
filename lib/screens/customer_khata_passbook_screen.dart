@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shop/l10n/app_localizations.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:shop/database/database_helper.dart';
@@ -199,14 +200,15 @@ class _CustomerKhataPassbookScreenState
                 '${upiId.isNotEmpty ? "\nPay instantly via UPI: *$upiId*" : ""}'
                 '\nPlease clear this balance today to keep your credit limit active.\nThank you! - *$shopName*',
       },
-      {
-        'title': '🚀 Instant UPI Pay Link',
-        'desc': 'Deep-link that opens GPay/PhonePe pre-filled',
-        'text':
-            '💳 *Pay Bill Instantly - $shopName*\nCustomer: *$name*\nAmount Due: *₹ $dueStr*\n'
-                '${upiId.isNotEmpty ? "Scan & Pay UPI ID: *$upiId*\nOr click to pay: upi://pay?pa=$upiId&pn=${Uri.encodeComponent(shopName)}&am=$dueStr&cu=INR\n" : ""}'
-                'Thank you! - *$shopName*',
-      },
+      if (upiId.trim().isNotEmpty)
+        {
+          'title': '💳 Clear Amount + UPI Details',
+          'desc': 'Includes your UPI ID & exact balance for fast GPay/PhonePe payment',
+          'text':
+              '💳 *Pay Bill Easily - $shopName*\nCustomer: *$name*\nAmount Due: *₹ $dueStr*\n'
+                  'UPI ID: *${upiId.trim()}*\n_(Open GPay / PhonePe / Paytm → Pay to UPI ID above)_\n'
+                  'Thank you! - *$shopName*',
+        },
     ];
 
     showModalBottomSheet<void>(
@@ -296,13 +298,17 @@ class _CustomerKhataPassbookScreenState
       }
 
       if (phoneToMsg != null && phoneToMsg.isNotEmpty) {
-        final clean = phoneToMsg.replaceAll(RegExp(r'[^0-9]'), '');
-        final fullPhone = clean.length == 10 ? '91$clean' : clean;
-        final uri = Uri.parse(
-            'https://wa.me/$fullPhone?text=${Uri.encodeComponent(text)}');
+        final fullPhone = Customer.formatWhatsAppPhone(phoneToMsg);
+        final encoded = Uri.encodeComponent(text);
+        final appUri = Uri.parse('whatsapp://send?phone=$fullPhone&text=$encoded');
+        final webUri = Uri.parse('https://wa.me/$fullPhone?text=$encoded');
         try {
-          if (await canLaunchUrl(uri)) {
-            await launchUrl(uri, mode: LaunchMode.externalApplication);
+          if (await canLaunchUrl(appUri)) {
+            await launchUrl(appUri, mode: LaunchMode.externalApplication);
+            return;
+          }
+          if (await canLaunchUrl(webUri)) {
+            await launchUrl(webUri, mode: LaunchMode.externalApplication);
             return;
           }
         } catch (_) {}
@@ -324,9 +330,12 @@ class _CustomerKhataPassbookScreenState
               : _totalDue.toStringAsFixed(2))
           : '',
     );
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     final notesCtrl = TextEditingController();
     String paymentMode = 'Cash';
-    bool sendReceiptOnWhatsApp = false;
+    bool sendReceiptOnWhatsApp =
+        prefs.getBool('khata_send_wa_receipt') ?? false;
 
     try {
       final received = await showDialog<bool>(
@@ -398,7 +407,9 @@ class _CustomerKhataPassbookScreenState
                         label: Text('Full (₹${_totalDue.toStringAsFixed(0)})'),
                         backgroundColor: Colors.teal.shade50,
                         onPressed: () => setDState(() {
-                          amountCtrl.text = _totalDue.toStringAsFixed(2);
+                          amountCtrl.text = _totalDue % 1 == 0
+                              ? _totalDue.toInt().toString()
+                              : _totalDue.toStringAsFixed(2);
                         }),
                       ),
                     ActionChip(
@@ -531,8 +542,11 @@ class _CustomerKhataPassbookScreenState
                   title: const Text('Send WhatsApp confirmation receipt',
                       style: TextStyle(fontSize: 12)),
                   value: sendReceiptOnWhatsApp,
-                  onChanged: (val) =>
-                      setDState(() => sendReceiptOnWhatsApp = val ?? false),
+                  onChanged: (val) {
+                    final next = val ?? false;
+                    prefs.setBool('khata_send_wa_receipt', next);
+                    setDState(() => sendReceiptOnWhatsApp = next);
+                  },
                 ),
               ],
             ),

@@ -192,6 +192,25 @@ class _DeliveryPartnersScreenState extends State<DeliveryPartnersScreen> {
   Future<void> _confirmDeletePartner(DeliveryPartner partner) async {
     final pid = partner.id;
     if (pid == null) return;
+    if (partner.payableBalance.abs() > 0.01 ||
+        partner.advanceBalance.abs() > 0.01) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Unsettled Balance'),
+          content: Text(
+            '"${partner.name}" still has an unsettled balance (${partner.advanceBalance > 0.01 ? 'Advance ₹${partner.advanceBalance.toStringAsFixed(0)}' : 'To Pay ₹${partner.payableBalance.toStringAsFixed(0)}'}). Settle or clear transactions before deleting.',
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(

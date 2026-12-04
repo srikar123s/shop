@@ -167,13 +167,54 @@ class _ProductOptionsScreenState extends State<ProductOptionsScreen> {
                     s.t('quantity'),
                     style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
                   ),
-                  if (calculatedUnitPrice > 0)
-                    Text(
-                      '₹${calculatedUnitPrice.toStringAsFixed(2)} / $_unit',
-                      style: TextStyle(
-                          color: Colors.teal.shade800,
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold),
+                  if (calculatedUnitPrice > 0 || ShopSyncService.instance.canChangePrice)
+                    InkWell(
+                      onTap: ShopSyncService.instance.canChangePrice
+                          ? () async {
+                              final edited = await showCustomItemRateDialog(
+                                context: context,
+                                title: breadcrumb.join(' • '),
+                                unit: _unit,
+                                currentPrice: calculatedUnitPrice,
+                                catalogMaxPrice: catalogMaxPrice,
+                                lastRate: lastRate,
+                              );
+                              if (edited != null && mounted) {
+                                setState(() {
+                                  _overrideUnitPrice = edited;
+                                  _overrideContext = _currentPriceContext;
+                                });
+                              }
+                            }
+                          : null,
+                      borderRadius: BorderRadius.circular(8),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 4, vertical: 2),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              calculatedUnitPrice > 0
+                                  ? '₹${calculatedUnitPrice.toStringAsFixed(2)} / $_unit'
+                                  : 'Set Rate / $_unit',
+                              style: TextStyle(
+                                color: Colors.teal.shade800,
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            if (ShopSyncService.instance.canChangePrice) ...[
+                              const SizedBox(width: 4),
+                              Icon(
+                                Icons.edit_outlined,
+                                size: 15,
+                                color: Colors.teal.shade700,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                     ),
                 ],
               ),
@@ -182,6 +223,12 @@ class _ProductOptionsScreenState extends State<ProductOptionsScreen> {
                 currentPrice: calculatedUnitPrice,
                 catalogMaxPrice: catalogMaxPrice,
                 lastRate: lastRate,
+                catalogRaisedAfterLastOrder:
+                    widget.product.isCatalogRateRaisedSince(
+                  lastOrderDate: lastRate?.orderDate,
+                  catalogMaxPrice: catalogMaxPrice,
+                  lastUnitPrice: lastRate?.unitPrice ?? 0.0,
+                ),
                 onSelectRate: ShopSyncService.instance.canChangePrice
                     ? (val) => setState(() {
                           _overrideUnitPrice = val;

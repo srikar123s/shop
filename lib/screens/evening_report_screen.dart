@@ -70,6 +70,16 @@ class _EveningReportScreenState extends State<EveningReportScreen> {
     }
   }
 
+  Future<void> _stepDate(int deltaDays) async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final candidate =
+        DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day + deltaDays);
+    if (candidate.isAfter(today)) return;
+    setState(() => _selectedDate = candidate);
+    await _loadReport();
+  }
+
   Future<void> _pickDate() async {
     final picked = await showDatePicker(
       context: context,
@@ -132,10 +142,11 @@ class _EveningReportScreenState extends State<EveningReportScreen> {
     final totalSales = (_report!['totalSales'] as num).toDouble();
     final cashSales = (_report!['cashSales'] as num).toDouble();
     final upiSales = (_report!['upiSales'] as num).toDouble();
+    final otherSales = (_report!['otherSales'] as num?)?.toDouble() ?? 0.0;
     final creditSales = (_report!['creditSales'] as num).toDouble();
     final directPayments = (_report!['directPayments'] as num).toDouble();
     final totalCollected = (_report!['totalCollectedToday'] as num?)?.toDouble() ??
-        (cashSales + upiSales);
+        (cashSales + upiSales + otherSales);
     final totalOrders = _report!['totalOrders'] as int;
     final completedOrders = _report!['completedOrders'] as int;
     final pendingOrders = _report!['pendingOrders'] as int;
@@ -151,6 +162,9 @@ class _EveningReportScreenState extends State<EveningReportScreen> {
     buffer.writeln('📥 *Total Due/Payments Collected: ₹ ${totalCollected.toStringAsFixed(2)}*');
     buffer.writeln('💵 Cash Collected: ₹ ${cashSales.toStringAsFixed(2)}');
     buffer.writeln('📱 UPI Collected: ₹ ${upiSales.toStringAsFixed(2)}');
+    if (otherSales > 0.01) {
+      buffer.writeln('🏦 Cheque / Bank Collected: ₹ ${otherSales.toStringAsFixed(2)}');
+    }
     buffer.writeln('📒 New Udhaar Given: ₹ ${creditSales.toStringAsFixed(2)}');
     if (directPayments > 0) {
       buffer.writeln('📥 Old Udhaar Recovered: ₹ ${directPayments.toStringAsFixed(2)}');
@@ -237,6 +251,7 @@ class _EveningReportScreenState extends State<EveningReportScreen> {
                               (item['remaining_due'] as num?)?.toDouble() ?? 0.0;
                           final mode =
                               (item['payment_mode'] as String? ?? 'Cash').toUpperCase();
+                          final note = (item['notes'] as String?)?.trim() ?? '';
                           final dtStr = item['created_at'] as String?;
                           String timeStr = '';
                           if (dtStr != null) {
@@ -296,6 +311,18 @@ class _EveningReportScreenState extends State<EveningReportScreen> {
                                           ],
                                         ),
                                       ],
+                                      if (note.isNotEmpty) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          note,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                              fontSize: 10.5,
+                                              color: Colors.grey.shade700,
+                                              fontStyle: FontStyle.italic),
+                                        ),
+                                      ],
                                     ],
                                   ),
                                 ),
@@ -336,12 +363,16 @@ class _EveningReportScreenState extends State<EveningReportScreen> {
                                             decoration: BoxDecoration(
                                               color: mode == 'UPI'
                                                   ? Colors.blue.shade50
-                                                  : Colors.green.shade50,
+                                                  : (mode == 'CASH'
+                                                      ? Colors.green.shade50
+                                                      : Colors.purple.shade50),
                                               borderRadius: BorderRadius.circular(4),
                                               border: Border.all(
                                                   color: mode == 'UPI'
                                                       ? Colors.blue.shade200
-                                                      : Colors.green.shade200,
+                                                      : (mode == 'CASH'
+                                                          ? Colors.green.shade200
+                                                          : Colors.purple.shade200),
                                                   width: 0.5),
                                             ),
                                             child: Text(
@@ -351,7 +382,9 @@ class _EveningReportScreenState extends State<EveningReportScreen> {
                                                 fontWeight: FontWeight.bold,
                                                 color: mode == 'UPI'
                                                     ? Colors.blue.shade800
-                                                    : Colors.green.shade800,
+                                                    : (mode == 'CASH'
+                                                        ? Colors.green.shade800
+                                                        : Colors.purple.shade800),
                                               ),
                                             ),
                                           ),
@@ -406,8 +439,13 @@ class _EveningReportScreenState extends State<EveningReportScreen> {
     final totalSales = (_report?['totalSales'] as num?)?.toDouble() ?? 0.0;
     final cashSales = (_report?['cashSales'] as num?)?.toDouble() ?? 0.0;
     final upiSales = (_report?['upiSales'] as num?)?.toDouble() ?? 0.0;
-    final totalCollected =
-        (_report?['totalCollectedToday'] as num?)?.toDouble() ?? (cashSales + upiSales);
+    final otherSales = (_report?['otherSales'] as num?)?.toDouble() ?? 0.0;
+    final totalCollected = (_report?['totalCollectedToday'] as num?)?.toDouble() ??
+        (cashSales + upiSales + otherSales);
+    final now = DateTime.now();
+    final isToday = _selectedDate.year == now.year &&
+        _selectedDate.month == now.month &&
+        _selectedDate.day == now.day;
 
     final s = AppLocalizations.of(context);
     return Scaffold(
@@ -464,30 +502,46 @@ class _EveningReportScreenState extends State<EveningReportScreen> {
                       ),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 12),
+                            horizontal: 8, vertical: 8),
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Row(
-                              children: [
-                                const Icon(Icons.nightlight_round,
-                                    color: Color(0xFF0F766E), size: 20),
-                                const SizedBox(width: 10),
-                                Text(
-                                  dateHeading,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 15,
-                                  ),
-                                ),
-                              ],
+                            IconButton(
+                              tooltip: 'Previous Day',
+                              icon: const Icon(Icons.chevron_left),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => _stepDate(-1),
                             ),
-                            TextButton.icon(
-                              style: TextButton.styleFrom(
-                                  visualDensity: VisualDensity.compact),
-                              icon: const Icon(Icons.edit_calendar, size: 16),
-                              label: const Text('Change'),
-                              onPressed: _pickDate,
+                            Expanded(
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: _pickDate,
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const Icon(Icons.nightlight_round,
+                                        color: Color(0xFF0F766E), size: 18),
+                                    const SizedBox(width: 8),
+                                    Flexible(
+                                      child: Text(
+                                        dateHeading,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 15,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Next Day',
+                              icon: const Icon(Icons.chevron_right),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: isToday ? null : () => _stepDate(1),
                             ),
                           ],
                         ),
@@ -619,12 +673,14 @@ class _EveningReportScreenState extends State<EveningReportScreen> {
                                         ),
                                         const SizedBox(height: 4),
                                         Text(
-                                          'Cash: ₹${cashSales.toStringAsFixed(0)} • UPI: ₹${upiSales.toStringAsFixed(0)}',
+                                          otherSales > 0.01
+                                              ? 'Cash: ₹${cashSales.toStringAsFixed(0)} • UPI: ₹${upiSales.toStringAsFixed(0)} • Bank: ₹${otherSales.toStringAsFixed(0)}'
+                                              : 'Cash: ₹${cashSales.toStringAsFixed(0)} • UPI: ₹${upiSales.toStringAsFixed(0)}',
                                           style: const TextStyle(
                                             color: Colors.white70,
                                             fontSize: 10.5,
                                           ),
-                                          maxLines: 1,
+                                          maxLines: 2,
                                           overflow: TextOverflow.ellipsis,
                                         ),
                                       ],
@@ -668,6 +724,15 @@ class _EveningReportScreenState extends State<EveningReportScreen> {
                                     currency.format(_report!['upiSales']),
                                     Colors.blue.shade700,
                                   ),
+                                  if (otherSales > 0.01) ...[
+                                    const Divider(height: 1),
+                                    _buildReportRow(
+                                      Icons.account_balance_outlined,
+                                      'Cheque / Bank Transfer',
+                                      currency.format(otherSales),
+                                      Colors.purple.shade700,
+                                    ),
+                                  ],
                                   const Divider(height: 1),
                                   _buildReportRow(
                                     Icons.book_outlined,

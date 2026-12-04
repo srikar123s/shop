@@ -108,6 +108,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
   HistoryViewMode _viewMode = HistoryViewMode.byCustomer;
   String? _selectedTakenBy;
   String? _selectedLocation;
+  int _currentMonthOrderCount = 0;
+  double _currentMonthTotalAmount = 0.0;
 
   @override
   void initState() {
@@ -208,15 +210,44 @@ class _HistoryScreenState extends State<HistoryScreen> {
       _currentLimit = _pageSize;
     }
     setState(() => _loading = true);
-    final rows = await widget.orderRepository.searchOrderSummaries(
-      _searchController.text,
-      limit: _currentLimit + 1,
-    );
+
+    List<String>? statusesLower;
+    DateTime? startDate;
+    DateTime? endDate;
+    final now = DateTime.now();
+    if (_filter == HistoryFilter.today) {
+      startDate = DateTime(now.year, now.month, now.day);
+      endDate = startDate.add(const Duration(days: 1));
+    } else if (_filter == HistoryFilter.customDate && _selectedDate != null) {
+      startDate = DateTime(
+          _selectedDate!.year, _selectedDate!.month, _selectedDate!.day);
+      endDate = startDate.add(const Duration(days: 1));
+    } else if (_filter == HistoryFilter.pending ||
+        _filter == HistoryFilter.partial) {
+      statusesLower = const ['pending', 'partially completed'];
+    } else if (_filter == HistoryFilter.completed) {
+      statusesLower = const ['completed', 'closed'];
+    }
+
+    final results = await Future.wait([
+      widget.orderRepository.searchOrderSummaries(
+        _searchController.text,
+        limit: _currentLimit + 1,
+        statusesLower: statusesLower,
+        startDate: startDate,
+        endDate: endDate,
+      ),
+      widget.orderRepository.getMonthOrderStats(now.year, now.month),
+    ]);
     if (!mounted) return;
+    final rows = results[0] as List<OrderSummary>;
+    final monthStats = results[1] as ({int count, double total});
     final hasMore = rows.length > _currentLimit;
     setState(() {
       _orders = hasMore ? rows.take(_currentLimit).toList() : rows;
       _hasMoreOrders = hasMore;
+      _currentMonthOrderCount = monthStats.count;
+      _currentMonthTotalAmount = monthStats.total;
       _loading = false;
     });
   }
@@ -275,6 +306,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         _selectedDate = picked;
         _filter = HistoryFilter.customDate;
       });
+      await _load(resetLimit: true);
     }
   }
 
@@ -346,14 +378,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
       return true;
     }).toList();
 
-    // Month summary for current month
-    final currentMonthOrders = _orders
-        .where((o) =>
-            o.createdAt.year == now.year && o.createdAt.month == now.month)
-        .toList();
-    final currentMonthTotal = currentMonthOrders.fold<double>(
-        0.0, (sum, o) => sum + o.estimateTotal);
-
     // Group filtered orders by month
     final monthGroups = <DateTime, List<OrderSummary>>{};
     for (final order in filteredOrders) {
@@ -387,10 +411,32 @@ class _HistoryScreenState extends State<HistoryScreen> {
           IconButton(
             tooltip: s.t('restore'),
             onPressed: () async {
+              final confirm = await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: const Text('Restore Database Backup?'),
+                  content: const Text(
+                    'Restoring a backup replaces your current local shop orders, customers, and catalog with the chosen backup file. Consider creating a fresh backup first.',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Cancel'),
+                    ),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                          backgroundColor: Colors.red.shade700),
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Choose Backup File'),
+                    ),
+                  ],
+                ),
+              );
+              if (confirm != true || !context.mounted) return;
               final restored = await widget.backupService.restoreBackup();
               if (!context.mounted) return;
               if (restored) {
-                await _load();
+                await _load(resetLimit: true);
                 if (!context.mounted) return;
                 TopNotificationService.showTopNotification(
                   context: context,
@@ -520,7 +566,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                             ),
                           ),
                           Text(
-                            '${currentMonthOrders.length} orders this month',
+                            '$_currentMonthOrderCount orders this month',
                             style: TextStyle(
                                 fontSize: 11, color: Colors.grey.shade700),
                           ),
@@ -530,7 +576,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   ),
                   Text(
                     canViewTotals
-                        ? '₹ ${currentMonthTotal.toStringAsFixed(2)}'
+                        ? '₹ ${_currentMonthTotalAmount.toStringAsFixed(2)}'
                         : '₹ ••••',
                     style: const TextStyle(
                       fontWeight: FontWeight.w900,
@@ -661,10 +707,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
               child: Row(
                 children: [
                   ChoiceChip(
-                    label: Text('All (${_orders.length})'),
+                    label: Text(_filter == HistoryFilter.all
+                        ? 'All (${_orders.length})'
+                        : 'All'),
                     selected: _filter == HistoryFilter.all,
                     onSelected: (val) {
-                      if (val) setState(() => _filter = HistoryFilter.all);
+                      if (val) {
+                        setState(() => _filter = HistoryFilter.all);
+                        _load(resetLimit: true);
+                      }
                     },
                   ),
                   const SizedBox(width: 6),
@@ -672,7 +723,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     label: const Text('Today'),
                     selected: _filter == HistoryFilter.today,
                     onSelected: (val) {
-                      if (val) setState(() => _filter = HistoryFilter.today);
+                      if (val) {
+                        setState(() => _filter = HistoryFilter.today);
+                        _load(resetLimit: true);
+                      }
                     },
                   ),
                   const SizedBox(width: 6),
@@ -680,7 +734,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     label: const Text('Pending / Open'),
                     selected: _filter == HistoryFilter.pending,
                     onSelected: (val) {
-                      if (val) setState(() => _filter = HistoryFilter.pending);
+                      if (val) {
+                        setState(() => _filter = HistoryFilter.pending);
+                        _load(resetLimit: true);
+                      }
                     },
                   ),
                   const SizedBox(width: 6),
@@ -688,7 +745,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     label: const Text('Partially Delivered'),
                     selected: _filter == HistoryFilter.partial,
                     onSelected: (val) {
-                      if (val) setState(() => _filter = HistoryFilter.partial);
+                      if (val) {
+                        setState(() => _filter = HistoryFilter.partial);
+                        _load(resetLimit: true);
+                      }
                     },
                   ),
                   const SizedBox(width: 6),
@@ -698,6 +758,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     onSelected: (val) {
                       if (val) {
                         setState(() => _filter = HistoryFilter.completed);
+                        _load(resetLimit: true);
                       }
                     },
                   ),

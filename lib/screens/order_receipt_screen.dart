@@ -773,7 +773,10 @@ class _OrderReceiptScreenState extends State<OrderReceiptScreen> {
                   ),
                   onPressed: () {
                     if (!_ensureAllItemsPriced(details, actionName: 'share receipt')) return;
-                    ShareService.shareOrderDetails(details);
+                    ShareService.shareOrderDetails(
+                      details,
+                      customerBillNumber: _customerBillNumber,
+                    );
                   },
                 ),
               ),
@@ -795,6 +798,7 @@ class _OrderReceiptScreenState extends State<OrderReceiptScreen> {
                     if (!_ensureAllItemsPriced(details, actionName: 'print receipt')) return;
                     InvoicePdfService.instance.printReceipt(
                       details,
+                      customerBillNumber: _customerBillNumber,
                       isThermal58mm: true,
                     );
                   },

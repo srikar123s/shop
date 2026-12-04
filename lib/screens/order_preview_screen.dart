@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shop/database/database_helper.dart';
 import 'package:shop/l10n/app_localizations.dart';
 import 'package:shop/models/customer_rate_history.dart';
@@ -8,6 +9,7 @@ import 'package:shop/models/product.dart';
 import 'package:shop/repositories/order_repository.dart';
 import 'package:shop/repositories/product_repository.dart';
 import 'package:shop/services/draft_order_service.dart';
+import 'package:shop/services/invoice_pdf_service.dart';
 import 'package:shop/services/share_service.dart';
 import 'package:shop/services/shop_customization_service.dart';
 import 'package:shop/services/shop_sync_service.dart';
@@ -214,6 +216,210 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
       grandTotalOverride: totalOverride ??
           (double.tryParse(_estimateController.text.trim()) ??
               _calculateGrandTotal()),
+    );
+  }
+
+  DraftOrder _buildDraftOrderForPop() {
+    return widget.draftOrder.copyWith(
+      items: List<DraftOrderItem>.from(widget.draftOrder.items),
+      applyGst: _applyGst,
+      gstRate: _gstRate,
+      otherCharges: List<OtherCharge>.from(_otherCharges),
+      applyDiscount: _applyDiscount,
+      discountType: _discountType,
+      discountValue: _discountValue,
+    );
+  }
+
+  Future<void> _showPostSaveActionsSheet({
+    required OrderDetails savedDetails,
+    required double estimate,
+    required BillBreakdown breakdown,
+    required DraftOrder updatedDraft,
+  }) async {
+    final order = savedDetails.order;
+    final upiId = ShopCustomizationService.instance.upiId.trim();
+    final shopName = ShopCustomizationService.instance.shopName.trim();
+    bool showQr = false;
+    bool recordedPayment = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (sheetCtx, setSheetState) {
+            final payAmount = estimate > 0 ? estimate : order.estimateTotal;
+            final upiUri =
+                'upi://pay?pa=$upiId&pn=${Uri.encodeComponent(shopName)}&am=${payAmount.toStringAsFixed(2)}&cu=INR&tn=${Uri.encodeComponent("Bill ${order.formattedOrderId}")}';
+
+            Future<void> quickPay(String mode) async {
+              await DatabaseHelper.instance.recordOrderPayment(
+                orderId: order.id!,
+                paidAmount: payAmount,
+                paymentMode: mode,
+              );
+              recordedPayment = true;
+              if (sheetCtx.mounted) Navigator.pop(sheetCtx);
+              TopNotificationService.showTopNotification(
+                message:
+                    '${order.formattedOrderId} marked Paid (₹${payAmount.toStringAsFixed(2)} $mode)!',
+              );
+            }
+
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF0FDFA),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(Icons.check_circle,
+                              color: Color(0xFF0F766E), size: 24),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Order ${order.formattedOrderId} Saved!',
+                                style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                              Text(
+                                '${order.customerNameSnapshot} • ₹${payAmount.toStringAsFixed(2)}',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: Colors.grey.shade700,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (showQr && upiId.isNotEmpty) ...[
+                      const SizedBox(height: 14),
+                      Center(
+                        child: Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.grey.shade300),
+                          ),
+                          child: QrImageView(
+                            data: upiUri,
+                            version: QrVersions.auto,
+                            size: 165,
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    const Text(
+                      'Quick Counter Actions',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.grey,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        if (!recordedPayment &&
+                            ShopSyncService.instance.canViewBillTotals) ...[
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF0F766E),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: () => quickPay('Cash'),
+                            icon: const Icon(Icons.payments_outlined, size: 16),
+                            label: const Text('Paid Cash'),
+                          ),
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: Colors.indigo,
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: () => quickPay('UPI'),
+                            icon: const Icon(Icons.account_balance_wallet_outlined,
+                                size: 16),
+                            label: const Text('Paid UPI'),
+                          ),
+                          if (upiId.isNotEmpty)
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              onPressed: () =>
+                                  setSheetState(() => showQr = !showQr),
+                              icon: const Icon(Icons.qr_code_2, size: 16),
+                              label: Text(showQr ? 'Hide QR' : 'UPI QR'),
+                            ),
+                        ],
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: () async {
+                            await InvoicePdfService.instance.printReceipt(
+                              savedDetails,
+                              isThermal58mm: true,
+                            );
+                          },
+                          icon: const Icon(Icons.print_outlined, size: 16),
+                          label: const Text('Print 58mm'),
+                        ),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: () async {
+                            await ShareService.shareOrderDetails(
+                              savedDetails,
+                              useGivenQuantities: false,
+                            );
+                          },
+                          icon: const Icon(Icons.share_outlined, size: 16),
+                          label: const Text('Share'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: () => Navigator.pop(sheetCtx),
+                        child: const Text('Done (Back to Home)'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 
@@ -452,9 +658,13 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
     } catch (_) {}
   }
 
-  double _catalogMaxForItem(DraftOrderItem item) {
-    final prod = (item.productId != null ? _productsById[item.productId!] : null) ??
+  Product? _lookupProductForItem(DraftOrderItem item) {
+    return (item.productId != null ? _productsById[item.productId!] : null) ??
         _productsByName[item.itemName.trim().toLowerCase()];
+  }
+
+  double _catalogMaxForItem(DraftOrderItem item) {
+    final prod = _lookupProductForItem(item);
     if (prod == null) return 0.0;
     return prod.configuration.resolveCatalogUnitPrice(
       unit: item.unit,
@@ -684,31 +894,18 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
       return;
     }
 
-    // Immediately navigate back to Home Screen
-    Navigator.popUntil(context, (route) => route.isFirst);
-
-    // Trigger top notification after home screen finishes rendering
-    final savedDetails = createdOrderDetails;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      TopNotificationService.showTopNotification(
-        message: 'Order $orderIdFormatted created successfully!',
-        actionLabel: 'SHARE',
-        onAction: () {
-          if (savedDetails != null) {
-            ShareService.shareOrderDetails(
-              savedDetails,
-              useGivenQuantities: false,
-            );
-          } else {
-            ShareService.shareDraftEstimate(
-              updatedDraft,
-              totalOverride: estimate,
-              billBreakdown: breakdown,
-            );
-          }
-        },
+    if (createdOrderDetails != null) {
+      await _showPostSaveActionsSheet(
+        savedDetails: createdOrderDetails,
+        estimate: estimate,
+        breakdown: breakdown,
+        updatedDraft: updatedDraft,
       );
-    });
+      if (!mounted) return;
+    }
+
+    // Navigate back to Home Screen
+    Navigator.popUntil(context, (route) => route.isFirst);
   }
 
   @override
@@ -723,7 +920,16 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
         double.tryParse(_estimateController.text.trim()) ?? calculatedGrandTotal;
     final breakdown = _getBillBreakdown(currentEstimate);
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        Navigator.pop(
+          context,
+          result is DraftOrder ? result : _buildDraftOrderForPop(),
+        );
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: Text(s.t('orderPreview')),
         actions: <Widget>[
@@ -1003,6 +1209,15 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
                                 catalogMaxPrice: catalogMax,
                                 lastRate: lastRate,
                                 showDateOnLast: true,
+                                catalogRaisedAfterLastOrder:
+                                    _lookupProductForItem(item)
+                                            ?.isCatalogRateRaisedSince(
+                                          lastOrderDate: lastRate?.orderDate,
+                                          catalogMaxPrice: catalogMax,
+                                          lastUnitPrice:
+                                              lastRate?.unitPrice ?? 0.0,
+                                        ) ??
+                                        false,
                                 onSelectRate:
                                     ShopSyncService.instance.canChangePrice
                                         ? (val) {
@@ -1512,7 +1727,7 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
                               ),
                               Text(
                                 ShopSyncService.instance.canViewBillTotals
-                                    ? '₹ ${calculatedGrandTotal.toStringAsFixed(2)}'
+                                    ? '₹ ${currentEstimate.toStringAsFixed(2)}'
                                     : '₹ ••••',
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w900,
@@ -1537,6 +1752,40 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
                               ),
                               onChanged: (_) => setState(() {}),
                             ),
+                            if ((currentEstimate - calculatedGrandTotal).abs() >=
+                                0.01) ...[
+                              const SizedBox(height: 6),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    'Calculated: ₹ ${calculatedGrandTotal.toStringAsFixed(2)} (Manual round-off applied)',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: Colors.amber.shade900,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  TextButton(
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 6),
+                                    ),
+                                    onPressed: () {
+                                      setState(_recalculateEstimate);
+                                    },
+                                    child: const Text(
+                                      'Reset',
+                                      style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ],
                         ],
                       ),
@@ -1565,7 +1814,8 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: () => Navigator.pop(context),
+                    onPressed: () =>
+                        Navigator.pop(context, _buildDraftOrderForPop()),
                     icon: const Icon(Icons.edit, size: 18),
                     label: Text(s.t('edit')),
                   ),
@@ -1579,6 +1829,7 @@ class _OrderPreviewScreenState extends State<OrderPreviewScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

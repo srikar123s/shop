@@ -7,6 +7,7 @@ import 'package:shop/models/order.dart';
 import 'package:shop/repositories/customer_repository.dart';
 import 'package:shop/repositories/order_repository.dart';
 import 'package:shop/repositories/product_repository.dart';
+import 'package:shop/screens/order_details_screen.dart';
 import 'package:shop/services/shop_customization_service.dart';
 import 'package:shop/services/top_notification_service.dart';
 import 'package:share_plus/share_plus.dart';
@@ -34,6 +35,7 @@ class _ProcurementScreenState extends State<ProcurementScreen> {
   List<ProcurementItem> _items = [];
   bool _loading = true;
   String _selectedCategory = 'ALL';
+  bool _groupByItem = false;
 
   @override
   void initState() {
@@ -135,9 +137,52 @@ class _ProcurementScreenState extends State<ProcurementScreen> {
       context: context,
       message:
           '✅ ${item.itemName} (${_formatQty(item.quantityPending)} ${item.unit}) marked as procured.',
-      duration: const Duration(seconds: 2),
+      actionLabel: 'UNDO',
+      onAction: () async {
+        await widget.orderRepository.undoMarkItemAsProcured(
+          itemId: item.itemId,
+          orderId: item.orderId,
+        );
+        if (mounted) await _loadItems();
+      },
+      duration: const Duration(seconds: 4),
     );
     await _loadItems();
+  }
+
+  Future<void> _markGroupProcured(List<ProcurementItem> groupItems) async {
+    await HapticFeedback.mediumImpact();
+    for (final item in groupItems) {
+      await widget.orderRepository.markItemAsProcured(
+        itemId: item.itemId,
+        orderId: item.orderId,
+      );
+    }
+    if (!mounted) return;
+    final sample = groupItems.first;
+    final totalQty = groupItems.fold<double>(0, (s, i) => s + i.quantityPending);
+    TopNotificationService.showTopNotification(
+      context: context,
+      message:
+          '✅ Marked ${sample.itemName} (${_formatQty(totalQty)} ${sample.unit}) procured.',
+      actionLabel: 'UNDO',
+      onAction: () async {
+        for (final item in groupItems) {
+          await widget.orderRepository.undoMarkItemAsProcured(
+            itemId: item.itemId,
+            orderId: item.orderId,
+          );
+        }
+        if (mounted) await _loadItems();
+      },
+      duration: const Duration(seconds: 4),
+    );
+    await _loadItems();
+  }
+
+  String _groupKeyForItem(ProcurementItem item) {
+    final opts = item.options.map((o) => o.trim().toLowerCase()).toList()..sort();
+    return '${item.itemName.trim().toLowerCase()}|${item.unit.trim().toLowerCase()}|${opts.join(',')}';
   }
 
   Future<void> _confirmMarkAllProcured() async {
@@ -199,10 +244,20 @@ class _ProcurementScreenState extends State<ProcurementScreen> {
 
     grouped.forEach((cat, items) {
       sb.writeln('📁 *${cat.toUpperCase()}*');
-      int count = 1;
+      final Map<String, List<ProcurementItem>> merged = {};
       for (final item in items) {
-        final opts = item.options.isNotEmpty ? ' (${item.options.join(', ')})' : '';
-        sb.writeln('  $count. *${item.itemName}*$opts: *${_formatQty(item.quantityPending)} ${item.unit}*');
+        merged.putIfAbsent(_groupKeyForItem(item), () => []).add(item);
+      }
+      int count = 1;
+      for (final group in merged.values) {
+        final sample = group.first;
+        final totalPending =
+            group.fold<double>(0.0, (s, i) => s + i.quantityPending);
+        final opts =
+            sample.options.isNotEmpty ? ' (${sample.options.join(', ')})' : '';
+        final ordersSuffix = group.length > 1 ? ' [${group.length} orders]' : '';
+        sb.writeln(
+            '  $count. *${sample.itemName}*$opts: *${_formatQty(totalPending)} ${sample.unit}*$ordersSuffix');
         count++;
       }
       sb.writeln('');
@@ -359,40 +414,69 @@ class _ProcurementScreenState extends State<ProcurementScreen> {
             ),
           ),
 
-          // Category Filter Chips
-          if (_categories.length > 2)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              child: SizedBox(
-                height: 36,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: _categories.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 6),
-                  itemBuilder: (context, idx) {
-                    final cat = _categories[idx];
-                    final isSel = cat == _selectedCategory;
-                    return FilterChip(
-                      selected: isSel,
-                      showCheckmark: false,
-                      label: Text(cat),
-                      labelStyle: TextStyle(
-                        fontSize: 12,
-                        fontWeight: isSel ? FontWeight.bold : FontWeight.w600,
-                        color: isSel ? Colors.white : Colors.grey.shade800,
-                      ),
-                      backgroundColor: Colors.grey.shade100,
-                      selectedColor: const Color(0xFF0F766E),
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      onSelected: (_) {
-                        HapticFeedback.selectionClick();
-                        setState(() => _selectedCategory = cat);
-                      },
-                    );
-                  },
-                ),
+          // Group by Item Toggle + Category Filter Chips
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: SizedBox(
+              height: 36,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  FilterChip(
+                    avatar: Icon(
+                      Icons.layers_outlined,
+                      size: 15,
+                      color: _groupByItem ? Colors.white : const Color(0xFF0F766E),
+                    ),
+                    selected: _groupByItem,
+                    showCheckmark: false,
+                    label: const Text('Group Similar Items'),
+                    labelStyle: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color:
+                          _groupByItem ? Colors.white : const Color(0xFF0F766E),
+                    ),
+                    backgroundColor: const Color(0xFFF0FDFA),
+                    selectedColor: const Color(0xFF0F766E),
+                    side: const BorderSide(color: Color(0xFF99F6E4)),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    onSelected: (v) {
+                      HapticFeedback.selectionClick();
+                      setState(() => _groupByItem = v);
+                    },
+                  ),
+                  if (_categories.length > 2) ...[
+                    const SizedBox(width: 8),
+                    ..._categories.map((cat) {
+                      final isSel = cat == _selectedCategory;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: FilterChip(
+                          selected: isSel,
+                          showCheckmark: false,
+                          label: Text(cat),
+                          labelStyle: TextStyle(
+                            fontSize: 12,
+                            fontWeight:
+                                isSel ? FontWeight.bold : FontWeight.w600,
+                            color: isSel ? Colors.white : Colors.grey.shade800,
+                          ),
+                          backgroundColor: Colors.grey.shade100,
+                          selectedColor: const Color(0xFF0F766E),
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          onSelected: (_) {
+                            HapticFeedback.selectionClick();
+                            setState(() => _selectedCategory = cat);
+                          },
+                        ),
+                      );
+                    }),
+                  ],
+                ],
               ),
             ),
+          ),
 
           // Item List
           Expanded(
@@ -421,183 +505,363 @@ class _ProcurementScreenState extends State<ProcurementScreen> {
                           ],
                         ),
                       )
-                    : RefreshIndicator(
-                        onRefresh: _loadItems,
-                        child: ListView.separated(
-                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                          itemCount: displayedItems.length,
-                          separatorBuilder: (_, __) =>
-                              const SizedBox(height: 10),
-                          itemBuilder: (context, index) {
-                            final item = displayedItems[index];
-                            final ageInDays = DateTime.now()
-                                .difference(item.createdAt)
-                                .inDays;
-                            final isOver3Days = ageInDays >= 3;
-
-                            return Card(
-                              elevation: 0,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                                side: BorderSide(
-                                  color: isOver3Days
-                                      ? Colors.red.shade300
-                                      : const Color(0xFFE2E8F0),
-                                  width: isOver3Days ? 1.5 : 1,
-                                ),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.all(14),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    // Top row: Item Name + Age tag
-                                    Row(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                item.itemName,
-                                                style: const TextStyle(
-                                                  fontSize: 16,
-                                                  fontWeight: FontWeight.bold,
+                    : _groupByItem
+                        ? Builder(
+                            builder: (context) {
+                              final groupedMap =
+                                  <String, List<ProcurementItem>>{};
+                              for (final it in displayedItems) {
+                                groupedMap
+                                    .putIfAbsent(
+                                        _groupKeyForItem(it), () => [])
+                                    .add(it);
+                              }
+                              final groups = groupedMap.values.toList();
+                              return RefreshIndicator(
+                                onRefresh: _loadItems,
+                                child: ListView.separated(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                                  itemCount: groups.length,
+                                  separatorBuilder: (_, __) =>
+                                      const SizedBox(height: 10),
+                                  itemBuilder: (context, idx) {
+                                    final group = groups[idx];
+                                    final sample = group.first;
+                                    final totalQty = group.fold<double>(
+                                        0.0, (s, i) => s + i.quantityPending);
+                                    final customers = group
+                                        .map((i) =>
+                                            '${i.customerName} (${i.formattedOrderId})')
+                                        .toSet()
+                                        .join(', ');
+                                    return Card(
+                                      elevation: 0,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(14),
+                                        side: const BorderSide(
+                                            color: Color(0xFFE2E8F0)),
+                                      ),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(14),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              sample.itemName,
+                                              style: const TextStyle(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                            if (sample.options.isNotEmpty)
+                                              Padding(
+                                                padding:
+                                                    const EdgeInsets.only(top: 2),
+                                                child: Text(
+                                                  sample.options.join(' • '),
+                                                  style: TextStyle(
+                                                      fontSize: 12,
+                                                      color:
+                                                          Colors.grey.shade700),
                                                 ),
                                               ),
-                                              if (item.options.isNotEmpty)
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                          top: 2),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              '${group.length} ${group.length == 1 ? 'order' : 'orders'}: $customers',
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  color: Colors.grey.shade700),
+                                            ),
+                                            const SizedBox(height: 10),
+                                            Row(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment
+                                                      .spaceBetween,
+                                              children: [
+                                                Container(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      horizontal: 12,
+                                                      vertical: 6),
+                                                  decoration: BoxDecoration(
+                                                    color:
+                                                        const Color(0xFFFEF2F2),
+                                                    borderRadius:
+                                                        BorderRadius.circular(8),
+                                                    border: Border.all(
+                                                        color: const Color(
+                                                            0xFFFECACA)),
+                                                  ),
                                                   child: Text(
-                                                    item.options.join(' • '),
-                                                    style: TextStyle(
-                                                      fontSize: 12,
-                                                      color: Colors
-                                                          .grey.shade700,
+                                                    'Total: ${_formatQty(totalQty)} ${sample.unit}',
+                                                    style: const TextStyle(
+                                                      fontSize: 13,
+                                                      fontWeight: FontWeight.bold,
+                                                      color: Color(0xFFB91C1C),
                                                     ),
                                                   ),
                                                 ),
-                                            ],
-                                          ),
-                                        ),
-                                        if (isOver3Days)
-                                          Container(
-                                            padding:
-                                                const EdgeInsets.symmetric(
-                                                    horizontal: 8, vertical: 3),
-                                            decoration: BoxDecoration(
-                                              color: Colors.red.shade50,
-                                              borderRadius:
-                                                  BorderRadius.circular(6),
-                                              border: Border.all(
-                                                  color: Colors.red.shade200),
-                                            ),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Icon(
-                                                    Icons
-                                                        .warning_amber_rounded,
-                                                    size: 13,
-                                                    color:
-                                                        Colors.red.shade700),
-                                                const SizedBox(width: 4),
-                                                Text(
-                                                  '$ageInDays days old',
-                                                  style: TextStyle(
-                                                    fontSize: 11,
-                                                    fontWeight:
-                                                        FontWeight.bold,
-                                                    color: Colors.red.shade700,
+                                                FilledButton.icon(
+                                                  style: FilledButton.styleFrom(
+                                                    backgroundColor:
+                                                        const Color(0xFF0F766E),
+                                                    visualDensity:
+                                                        VisualDensity.compact,
                                                   ),
+                                                  onPressed: () =>
+                                                      _markGroupProcured(group),
+                                                  icon: const Icon(
+                                                      Icons.done_all,
+                                                      size: 15),
+                                                  label: const Text(
+                                                      'Mark Group Procured',
+                                                      style: TextStyle(
+                                                          fontSize: 12,
+                                                          fontWeight:
+                                                              FontWeight.bold)),
                                                 ),
                                               ],
                                             ),
-                                          ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 10),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              );
+                            },
+                          )
+                        : RefreshIndicator(
+                            onRefresh: _loadItems,
+                            child: ListView.separated(
+                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                              itemCount: displayedItems.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(height: 10),
+                              itemBuilder: (context, index) {
+                                final item = displayedItems[index];
+                                final ageInDays = DateTime.now()
+                                    .difference(item.createdAt)
+                                    .inDays;
+                                final isOver3Days = ageInDays >= 3;
 
-                                    // Item quantity to procure and quick actions row
-                                    Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceBetween,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.center,
-                                      children: [
-                                        // Highlighted quantity to procure
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 12, vertical: 6),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFFFEF2F2),
-                                            borderRadius:
-                                                BorderRadius.circular(8),
-                                            border: Border.all(
-                                                color: const Color(0xFFFECACA),
-                                                width: 1),
+                                return Card(
+                                  elevation: 0,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                    side: BorderSide(
+                                      color: isOver3Days
+                                          ? Colors.red.shade300
+                                          : const Color(0xFFE2E8F0),
+                                      width: isOver3Days ? 1.5 : 1,
+                                    ),
+                                  ),
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(14),
+                                    onTap: () async {
+                                      await Navigator.push(
+                                        context,
+                                        MaterialPageRoute<void>(
+                                          builder: (_) => OrderDetailsScreen(
+                                            orderId: item.orderId,
+                                            orderRepository:
+                                                widget.orderRepository,
+                                            customerRepository:
+                                                widget.customerRepository,
+                                            productRepository:
+                                                widget.productRepository,
                                           ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
+                                        ),
+                                      );
+                                      if (mounted) await _loadItems();
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(14),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          // Top row: Item Name + Age tag
+                                          Row(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
                                             children: [
-                                              const Icon(
-                                                Icons.shopping_bag_outlined,
-                                                size: 15,
-                                                color: Color(0xFFDC2626),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      item.itemName,
+                                                      style: const TextStyle(
+                                                        fontSize: 16,
+                                                        fontWeight:
+                                                            FontWeight.bold,
+                                                      ),
+                                                    ),
+                                                    if (item.options.isNotEmpty)
+                                                      Padding(
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .only(top: 2),
+                                                        child: Text(
+                                                          item.options
+                                                              .join(' • '),
+                                                          style: TextStyle(
+                                                            fontSize: 12,
+                                                            color: Colors
+                                                                .grey.shade700,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                  ],
+                                                ),
                                               ),
-                                              const SizedBox(width: 6),
-                                              Text(
-                                                '${_formatQty(item.quantityPending)} ${item.unit} to Procure',
-                                                style: const TextStyle(
-                                                  fontSize: 13,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: Color(0xFFB91C1C),
+                                              if (isOver3Days)
+                                                Container(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 3),
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.red.shade50,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            6),
+                                                    border: Border.all(
+                                                        color: Colors
+                                                            .red.shade200),
+                                                  ),
+                                                  child: Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      Icon(
+                                                          Icons
+                                                              .warning_amber_rounded,
+                                                          size: 13,
+                                                          color: Colors
+                                                              .red.shade700),
+                                                      const SizedBox(width: 4),
+                                                      Text(
+                                                        '$ageInDays days old',
+                                                        style: TextStyle(
+                                                          fontSize: 11,
+                                                          fontWeight:
+                                                              FontWeight.bold,
+                                                          color: Colors
+                                                              .red.shade700,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 6),
+                                          Text(
+                                            '${item.customerName} • ${item.formattedOrderId}${item.customerAddress != null && item.customerAddress!.isNotEmpty ? ' • ${item.customerAddress}' : ''} • ${DateFormat('dd MMM').format(item.createdAt)}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: Colors.teal.shade800,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 10),
+
+                                          // Item quantity to procure and quick actions row
+                                          Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.spaceBetween,
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.center,
+                                            children: [
+                                              // Highlighted quantity to procure
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 12,
+                                                        vertical: 6),
+                                                decoration: BoxDecoration(
+                                                  color:
+                                                      const Color(0xFFFEF2F2),
+                                                  borderRadius:
+                                                      BorderRadius.circular(8),
+                                                  border: Border.all(
+                                                      color: const Color(
+                                                          0xFFFECACA),
+                                                      width: 1),
+                                                ),
+                                                child: Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    const Icon(
+                                                      Icons
+                                                          .shopping_bag_outlined,
+                                                      size: 15,
+                                                      color: Color(0xFFDC2626),
+                                                    ),
+                                                    const SizedBox(width: 6),
+                                                    Text(
+                                                      '${_formatQty(item.quantityPending)} ${item.unit} to Procure',
+                                                      style: const TextStyle(
+                                                        fontSize: 13,
+                                                        fontWeight:
+                                                            FontWeight.bold,
+                                                        color:
+                                                            Color(0xFFB91C1C),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              // Action button: Mark Procured
+                                              FilledButton.icon(
+                                                style: FilledButton.styleFrom(
+                                                  backgroundColor:
+                                                      const Color(0xFF0F766E),
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      horizontal: 12,
+                                                      vertical: 6),
+                                                  shape: RoundedRectangleBorder(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            8),
+                                                  ),
+                                                ),
+                                                onPressed: () =>
+                                                    _markItemProcured(item),
+                                                icon: const Icon(
+                                                    Icons.check_circle_outline,
+                                                    size: 15),
+                                                label: const Text(
+                                                  'Mark Procured',
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
                                                 ),
                                               ),
                                             ],
                                           ),
-                                        ),
-                                        // Action button: Mark Procured
-                                        FilledButton.icon(
-                                          style: FilledButton.styleFrom(
-                                            backgroundColor:
-                                                const Color(0xFF0F766E),
-                                            visualDensity:
-                                                VisualDensity.compact,
-                                            padding: const EdgeInsets.symmetric(
-                                                horizontal: 12, vertical: 6),
-                                            shape: RoundedRectangleBorder(
-                                              borderRadius:
-                                                  BorderRadius.circular(8),
-                                            ),
-                                          ),
-                                          onPressed: () =>
-                                              _markItemProcured(item),
-                                          icon: const Icon(
-                                              Icons.check_circle_outline,
-                                              size: 15),
-                                          label: const Text(
-                                            'Mark Procured',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
           ),
         ],
       ),

@@ -237,25 +237,92 @@ class _BulkProductOptionsScreenState extends State<BulkProductOptionsScreen> {
     });
   }
 
-  Widget _buildRateSummaryBlock(String key, Map<String, String> options) {
+  Future<void> _editRateInline({
+    required String key,
+    required String itemTitle,
+    required double currentPrice,
+    required double catalogPrice,
+    CustomerLastRate? lastRate,
+  }) async {
+    final edited = await showCustomItemRateDialog(
+      context: context,
+      title: itemTitle,
+      unit: _unit,
+      currentPrice: currentPrice,
+      catalogMaxPrice: catalogPrice,
+      lastRate: lastRate,
+    );
+    if (edited != null && mounted) {
+      _setPriceOverride(key, edited);
+    }
+  }
+
+  Widget _buildRateSummaryBlock(
+    String key,
+    Map<String, String> options, {
+    required String titleLabel,
+  }) {
     final catalogPrice = _getCatalogPriceForOptions(options);
     final lastRate = _getCustomerLastRate(options);
     final effectivePrice = _getPriceForOptions(key, options);
+    final canEdit = ShopSyncService.instance.canChangePrice;
+    final catalogRaised = widget.product.isCatalogRateRaisedSince(
+      lastOrderDate: lastRate?.orderDate,
+      catalogMaxPrice: catalogPrice,
+      lastUnitPrice: lastRate?.unitPrice ?? 0.0,
+    );
 
-    if (effectivePrice <= 0 && lastRate == null && catalogPrice <= 0) {
+    if (effectivePrice <= 0 &&
+        lastRate == null &&
+        catalogPrice <= 0 &&
+        !canEdit) {
       return const SizedBox.shrink();
     }
+
+    final rateLabel = effectivePrice > 0
+        ? '₹${effectivePrice.toStringAsFixed(2)} / $_unit'
+        : 'Set Rate / $_unit';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (effectivePrice > 0)
-          Text(
-            '₹${effectivePrice.toStringAsFixed(2)} / $_unit',
-            style: TextStyle(
-              color: Colors.teal.shade800,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
+        if (effectivePrice > 0 || canEdit)
+          InkWell(
+            onTap: canEdit
+                ? () => _editRateInline(
+                      key: key,
+                      itemTitle: titleLabel,
+                      currentPrice: effectivePrice,
+                      catalogPrice: catalogPrice,
+                      lastRate: lastRate,
+                    )
+                : null,
+            borderRadius: BorderRadius.circular(6),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    rateLabel,
+                    style: TextStyle(
+                      color: effectivePrice > 0
+                          ? Colors.teal.shade800
+                          : Colors.grey.shade700,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (canEdit) ...[
+                    const SizedBox(width: 4),
+                    Icon(
+                      Icons.edit_outlined,
+                      size: 13,
+                      color: Colors.teal.shade700,
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
         const SizedBox(height: 3),
@@ -263,9 +330,8 @@ class _BulkProductOptionsScreenState extends State<BulkProductOptionsScreen> {
           currentPrice: effectivePrice,
           catalogMaxPrice: catalogPrice,
           lastRate: lastRate,
-          onSelectRate: ShopSyncService.instance.canChangePrice
-              ? (val) => _setPriceOverride(key, val)
-              : null,
+          catalogRaisedAfterLastOrder: catalogRaised,
+          onSelectRate: canEdit ? (val) => _setPriceOverride(key, val) : null,
         ),
       ],
     );
@@ -618,7 +684,11 @@ class _BulkProductOptionsScreenState extends State<BulkProductOptionsScreen> {
                         style: const TextStyle(
                             fontWeight: FontWeight.bold, fontSize: 15),
                       ),
-                      _buildRateSummaryBlock(key, options),
+                      _buildRateSummaryBlock(
+                        key,
+                        options,
+                        titleLabel: '${s.catalog(widget.product.name)} • $label',
+                      ),
                     ],
                   ),
                 ),
@@ -739,7 +809,12 @@ class _BulkProductOptionsScreenState extends State<BulkProductOptionsScreen> {
                                 style: const TextStyle(
                                     fontWeight: FontWeight.bold, fontSize: 15),
                               ),
-                              _buildRateSummaryBlock(currentKey, currentOptions),
+                              _buildRateSummaryBlock(
+                                currentKey,
+                                currentOptions,
+                                titleLabel:
+                                    '${s.catalog(widget.product.name)} • ${s.catalog(group)} - ${s.catalog(currentVariant)}',
+                              ),
                             ],
                           ),
                         ),

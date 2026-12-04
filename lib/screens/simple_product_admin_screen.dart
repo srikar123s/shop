@@ -8,6 +8,7 @@ import 'package:shop/repositories/product_repository.dart';
 import 'package:shop/services/excel_product_service.dart';
 import 'package:shop/services/shop_sync_service.dart';
 import 'package:shop/services/top_notification_service.dart';
+import 'package:shop/services/voice_search_service.dart';
 import 'package:shop/widgets/edit_product_rate_dialog.dart';
 
 class SimpleProductAdminScreen extends StatefulWidget {
@@ -145,7 +146,19 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
         .toList();
   }
 
+  bool _ensureCanManageProducts() {
+    if (ShopSyncService.instance.canManageProducts) return true;
+    TopNotificationService.showTopNotification(
+      context: context,
+      message:
+          'Product catalog editing is locked by shop owner for this device.',
+      isError: true,
+    );
+    return false;
+  }
+
   Future<void> _confirmDeleteProduct(Product product) async {
+    if (!_ensureCanManageProducts()) return;
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) {
@@ -182,6 +195,7 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
   }
 
   Future<void> _confirmDeleteAllProducts() async {
+    if (!_ensureCanManageProducts()) return;
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) {
@@ -217,35 +231,103 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
     }
   }
 
+  Future<void> _exportProductsCatalog() async {
+    try {
+      await ExcelProductService.exportCatalogToExcel(_products);
+    } catch (e) {
+      if (!mounted) return;
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Could not export catalog: $e',
+        isError: true,
+      );
+    }
+  }
+
+  Future<void> _confirmAllStalePrices(List<Product> staleProducts) async {
+    if (!_ensureCanManageProducts() || staleProducts.isEmpty) return;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Confirm ${staleProducts.length} Stale Rates?'),
+        content: Text(
+          'Mark all ${staleProducts.length} stale product rates as currently verified? Their stale-rate caution badge will be cleared today.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Confirm All'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    var updated = 0;
+    for (final p in staleProducts) {
+      if (p.id != null) {
+        await widget.productRepository.confirmProductPrice(p.id!);
+        updated++;
+      }
+    }
+    await _load();
+    if (!mounted) return;
+    TopNotificationService.showTopNotification(
+      context: context,
+      message: 'Verified $updated stale product rate(s).',
+    );
+  }
+
   Future<void> _showImportOptions() async {
+    final canManage = ShopSyncService.instance.canManageProducts;
     await showModalBottomSheet<void>(
       context: context,
       builder: (context) {
         return SafeArea(
           child: Wrap(
             children: <Widget>[
-              ListTile(
-                leading: const Icon(Icons.file_upload_outlined, color: Colors.teal),
-                title: const Text('Upload Excel / CSV File'),
-                subtitle: const Text('Add products in bulk from .xlsx, .xls, or .csv'),
-                onTap: () {
-                  Navigator.pop(context);
-                  _importProductsFile();
-                },
-              ),
+              if (canManage)
+                ListTile(
+                  leading:
+                      const Icon(Icons.file_upload_outlined, color: Colors.teal),
+                  title: const Text('Upload Excel / CSV File'),
+                  subtitle: const Text(
+                      'Add products in bulk from .xlsx or .csv'),
+                  onTap: () {
+                    Navigator.pop(context);
+                    _importProductsFile();
+                  },
+                ),
+              if (_products.isNotEmpty)
+                ListTile(
+                  leading: const Icon(Icons.file_download_outlined,
+                      color: Colors.green),
+                  title: const Text('Export Products Catalog (.xlsx)'),
+                  subtitle: Text(
+                      'Export all ${_products.length} products & rates to Excel'),
+                  onTap: () {
+                    Navigator.pop(context);
+                    _exportProductsCatalog();
+                  },
+                ),
               ListTile(
                 leading: const Icon(Icons.download_outlined, color: Colors.blue),
                 title: const Text('Download Sample Excel Template'),
-                subtitle: const Text('Get a sample template file with correct columns'),
+                subtitle:
+                    const Text('Get a sample template file with correct columns'),
                 onTap: () {
                   Navigator.pop(context);
                   ExcelProductService.shareSampleTemplate();
                 },
               ),
-              if (_products.isNotEmpty) ...[
+              if (canManage && _products.isNotEmpty) ...[
                 const Divider(),
                 ListTile(
-                  leading: const Icon(Icons.delete_sweep_outlined, color: Colors.red),
+                  leading: const Icon(Icons.delete_sweep_outlined,
+                      color: Colors.red),
                   title: const Text('Delete All Products'),
                   subtitle: const Text('Clear all products from the catalog'),
                   onTap: () {
@@ -262,23 +344,15 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
   }
 
   Future<void> _importProductsFile() async {
+    if (!_ensureCanManageProducts()) return;
     try {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['xlsx', 'xls', 'csv'],
+        allowedExtensions: ['xlsx', 'csv'],
       );
-      if (result == null || result.files.isEmpty || result.files.first.path == null) {
-        return;
-      }
-
-      if (!ShopSyncService.instance.canManageProducts) {
-        if (!mounted) return;
-        TopNotificationService.showTopNotification(
-          context: context,
-          message:
-              'Product catalog editing is locked by shop owner for this device.',
-          isError: true,
-        );
+      if (result == null ||
+          result.files.isEmpty ||
+          result.files.first.path == null) {
         return;
       }
 
@@ -1669,6 +1743,7 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
   }
 
   Future<void> _showQuickPriceDialog(Product product) async {
+    if (!_ensureCanManageProducts()) return;
     final saved = await showEditProductRateDialog(
       context: context,
       product: product,
@@ -1686,14 +1761,23 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final canManage = ShopSyncService.instance.canManageProducts;
     final filter = _search.text.trim().toLowerCase();
+    final expandedTerms = filter.isEmpty
+        ? const <String>[]
+        : <String>{
+            filter,
+            ...AppLocalizations.reverseCatalogSearchTerms(filter),
+          }.toList();
     final reviewCount = _products.where((p) => p.needsReview).length;
-    final cutoff = DateTime.now().subtract(Duration(days: widget.staleThresholdDays));
-    final staleCount = _products.where((p) {
+    final cutoff =
+        DateTime.now().subtract(Duration(days: widget.staleThresholdDays));
+    final staleProducts = _products.where((p) {
       final lastDate = p.priceUpdatedAt ?? p.createdAt;
       if (lastDate == null) return true;
       return lastDate.isBefore(cutoff);
-    }).length;
+    }).toList();
+    final staleCount = staleProducts.length;
 
     final products = _products.where((product) {
       if (_onlyNeedsReview && !product.needsReview) return false;
@@ -1701,7 +1785,9 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
         final lastDate = product.priceUpdatedAt ?? product.createdAt;
         if (lastDate != null && !lastDate.isBefore(cutoff)) return false;
       }
-      return filter.isEmpty || product.name.toLowerCase().contains(filter);
+      if (expandedTerms.isEmpty) return true;
+      final hay = '${product.name} ${product.category}'.toLowerCase();
+      return expandedTerms.any(hay.contains);
     }).toList();
 
     final s = AppLocalizations.of(context);
@@ -1709,42 +1795,79 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
       appBar: AppBar(
         title: Text(s.t('manageProductsTitle')),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.file_upload_outlined),
-            tooltip: s.t('importExcelCsv'),
-            onPressed: _showImportOptions,
-          ),
+          if (_products.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.file_download_outlined),
+              tooltip: 'Export Catalog (.xlsx)',
+              onPressed: _exportProductsCatalog,
+            ),
+          if (canManage)
+            IconButton(
+              icon: const Icon(Icons.file_upload_outlined),
+              tooltip: s.t('importExcelCsv'),
+              onPressed: _showImportOptions,
+            ),
         ],
       ),
-      floatingActionButton: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          FloatingActionButton.extended(
-            heroTag: 'import_excel_fab',
-            onPressed: _showImportOptions,
-            backgroundColor: Colors.teal.shade700,
-            foregroundColor: Colors.white,
-            icon: const Icon(Icons.file_upload_outlined),
-            label: Text(s.t('importExcel')),
-          ),
-          const SizedBox(height: 10),
-          FloatingActionButton.extended(
-            heroTag: 'add_product_fab',
-            onPressed: () => _editProduct(),
-            icon: const Icon(Icons.add),
-            label: Text(s.t('addProduct')),
-          ),
-        ],
-      ),
+      floatingActionButton: canManage
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                FloatingActionButton.extended(
+                  heroTag: 'import_excel_fab',
+                  onPressed: _showImportOptions,
+                  backgroundColor: Colors.teal.shade700,
+                  foregroundColor: Colors.white,
+                  icon: const Icon(Icons.file_upload_outlined),
+                  label: Text(s.t('importExcel')),
+                ),
+                const SizedBox(height: 10),
+                FloatingActionButton.extended(
+                  heroTag: 'add_product_fab',
+                  onPressed: () => _editProduct(),
+                  icon: const Icon(Icons.add),
+                  label: Text(s.t('addProduct')),
+                ),
+              ],
+            )
+          : null,
       body: Column(children: <Widget>[
         Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
             child: SearchBar(
-                controller: _search,
-                hintText: s.t('searchProductsHint'),
-                leading: const Icon(Icons.search),
-                onChanged: _onSearchChanged)),
+              controller: _search,
+              hintText: s.t('searchProductsHint'),
+              leading: const Icon(Icons.search),
+              trailing: [
+                if (_search.text.isNotEmpty)
+                  IconButton(
+                    icon: const Icon(Icons.clear, size: 20),
+                    tooltip: 'Clear search',
+                    onPressed: () {
+                      _search.clear();
+                      _onSearchChanged('');
+                    },
+                  ),
+                IconButton(
+                  icon: const Icon(Icons.mic_none),
+                  tooltip: s.t('voiceSearch'),
+                  onPressed: () async {
+                    final spoken =
+                        await VoiceSearchService.instance.recordSpeech(
+                      context,
+                      title: s.t('voiceSearch'),
+                      hint: s.t('searchProductsHint'),
+                    );
+                    if (spoken != null && spoken.isNotEmpty && mounted) {
+                      _search.text = spoken;
+                      _onSearchChanged(spoken);
+                    }
+                  },
+                ),
+              ],
+              onChanged: _onSearchChanged,
+            )),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
           child: SingleChildScrollView(
@@ -1805,6 +1928,22 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
                     _onlyNeedsReview = false;
                   }),
                 ),
+                if (canManage && _onlyStalePrices && staleCount > 0) ...[
+                  const SizedBox(width: 8),
+                  ActionChip(
+                    avatar: const Icon(Icons.done_all,
+                        size: 16, color: Color(0xFF0F766E)),
+                    label: Text(
+                      'Confirm All ($staleCount)',
+                      style: const TextStyle(
+                        color: Color(0xFF0F766E),
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    backgroundColor: const Color(0xFFCCFBF1),
+                    onPressed: () => _confirmAllStalePrices(staleProducts),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1963,61 +2102,70 @@ class _SimpleProductAdminScreenState extends State<SimpleProductAdminScreen> {
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            IconButton(
-                              icon: const Icon(Icons.currency_rupee,
-                                  color: Color(0xFF0F766E), size: 20),
-                              tooltip: 'Quick Edit Rate',
-                              onPressed: () => _showQuickPriceDialog(product),
-                            ),
-                            if (isStale)
+                            if (canManage) ...[
                               IconButton(
-                                icon: const Icon(Icons.price_check,
+                                icon: const Icon(Icons.currency_rupee,
                                     color: Color(0xFF0F766E), size: 20),
-                                tooltip: 'Confirm price is current & correct',
-                                onPressed: () async {
-                                  if (product.id != null) {
-                                    await widget.productRepository
-                                        .confirmProductPrice(product.id!);
-                                    await _load();
-                                    if (context.mounted) {
-                                      TopNotificationService.showTopNotification(
-                                        context: context,
-                                        message:
-                                            'Price verified for "${product.name}". Stale alert cleared.',
-                                        duration: const Duration(seconds: 2),
-                                      );
+                                tooltip: 'Quick Edit Rate',
+                                onPressed: () => _showQuickPriceDialog(product),
+                              ),
+                              if (isStale)
+                                IconButton(
+                                  icon: const Icon(Icons.price_check,
+                                      color: Color(0xFF0F766E), size: 20),
+                                  tooltip: 'Confirm price is current & correct',
+                                  onPressed: () async {
+                                    if (!_ensureCanManageProducts()) return;
+                                    if (product.id != null) {
+                                      await widget.productRepository
+                                          .confirmProductPrice(product.id!);
+                                      await _load();
+                                      if (context.mounted) {
+                                        TopNotificationService
+                                            .showTopNotification(
+                                          context: context,
+                                          message:
+                                              'Price verified for "${product.name}". Stale alert cleared.',
+                                          duration: const Duration(seconds: 2),
+                                        );
+                                      }
                                     }
-                                  }
-                                },
-                              ),
-                            if (product.needsReview)
-                              IconButton(
-                                icon: const Icon(Icons.done_all,
-                                    color: Color(0xFF0F766E), size: 20),
-                                tooltip: 'Mark as Reviewed',
-                                onPressed: () async {
-                                  if (product.id != null) {
-                                    await widget.productRepository
-                                        .markProductReviewed(product.id!);
-                                    await _load();
-                                  }
-                                },
-                              ),
+                                  },
+                                ),
+                              if (product.needsReview)
+                                IconButton(
+                                  icon: const Icon(Icons.done_all,
+                                      color: Color(0xFF0F766E), size: 20),
+                                  tooltip: 'Mark as Reviewed',
+                                  onPressed: () async {
+                                    if (!_ensureCanManageProducts()) return;
+                                    if (product.id != null) {
+                                      await widget.productRepository
+                                          .markProductReviewed(product.id!);
+                                      await _load();
+                                    }
+                                  },
+                                ),
+                            ],
                             Switch(
                                 value: product.isActive,
-                                onChanged: (value) async {
-                                  final pid = product.id;
-                                  if (pid == null) return;
-                                  await widget.productRepository
-                                      .setProductActive(pid, value);
-                                  await _load();
-                                }),
-                            IconButton(
-                              icon: const Icon(Icons.delete_outline,
-                                  color: Colors.red),
-                              tooltip: 'Delete Product',
-                              onPressed: () => _confirmDeleteProduct(product),
-                            ),
+                                onChanged: canManage
+                                    ? (value) async {
+                                        if (!_ensureCanManageProducts()) return;
+                                        final pid = product.id;
+                                        if (pid == null) return;
+                                        await widget.productRepository
+                                            .setProductActive(pid, value);
+                                        await _load();
+                                      }
+                                    : null),
+                            if (canManage)
+                              IconButton(
+                                icon: const Icon(Icons.delete_outline,
+                                    color: Colors.red),
+                                tooltip: 'Delete Product',
+                                onPressed: () => _confirmDeleteProduct(product),
+                              ),
                           ],
                         ),
                         onTap: () => _editProduct(product: product),

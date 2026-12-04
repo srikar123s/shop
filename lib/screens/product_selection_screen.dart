@@ -50,6 +50,12 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
   bool _loading = true;
   Timer? _searchDebounce;
   DraftOrder? _savedDraft;
+  bool _applyGst = false;
+  double _gstRate = 18.0;
+  List<OtherCharge> _otherCharges = <OtherCharge>[];
+  bool _applyDiscount = false;
+  String _discountType = 'flat';
+  double _discountValue = 0.0;
   CustomerRateHistory _customerRateHistory = CustomerRateHistory.empty;
   Future<void>? _rateHistoryFuture;
 
@@ -92,7 +98,16 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
     if (orderId == null) return;
     final details = await widget.orderRepository.getOrderDetails(orderId);
     if (!mounted || details == null) return;
+    final bd = details.order.billBreakdown;
     setState(() {
+      if (bd != null) {
+        _applyGst = bd.applyGst;
+        _gstRate = bd.gstRate > 0 ? bd.gstRate : 18.0;
+        _otherCharges = List<OtherCharge>.from(bd.otherCharges);
+        _applyDiscount = bd.applyDiscount;
+        _discountType = bd.discountType;
+        _discountValue = bd.discountValue;
+      }
       _existingOrderItems
         ..clear()
         ..addAll(details.items.map(
@@ -206,20 +221,56 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
 
   void _resumeDraft() {
     if (_savedDraft == null) return;
+    final draft = _savedDraft!;
     setState(() {
       _items.clear();
-      _items.addAll(_savedDraft!.items);
+      _items.addAll(draft.items);
+      _applyGst = draft.applyGst;
+      _gstRate = draft.gstRate > 0 ? draft.gstRate : 18.0;
+      _otherCharges = List<OtherCharge>.from(draft.otherCharges);
+      _applyDiscount = draft.applyDiscount;
+      _discountType = draft.discountType;
+      _discountValue = draft.discountValue;
       _savedDraft = null;
     });
     _saveCurrentDraft();
   }
 
-  Future<void> _clearDraft() async {
+  Future<void> _clearDraft({bool confirm = true}) async {
+    if (confirm && _items.isNotEmpty) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Clear Entire Cart?'),
+          content: Text(
+            'Remove all ${_items.length} item(s) from this draft order?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Clear All'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
     await _draftService.clearDraft(customerId: widget.customer.id);
     if (!mounted) return;
     setState(() {
       _items.clear();
       _savedDraft = null;
+      _applyGst = false;
+      _gstRate = 18.0;
+      _otherCharges.clear();
+      _applyDiscount = false;
+      _discountType = 'flat';
+      _discountValue = 0.0;
     });
   }
 
@@ -230,9 +281,17 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
     } else {
       _draftService.saveDraft(
         DraftOrder(
-        customer: widget.customer,
-        items: List<DraftOrderItem>.from(_items),
-      ));
+          customer: widget.customer,
+          items: List<DraftOrderItem>.from(_items),
+          applyGst: _applyGst,
+          gstRate: _gstRate,
+          otherCharges: List<OtherCharge>.from(_otherCharges),
+          applyDiscount: _applyDiscount,
+          discountType: _discountType,
+          discountValue: _discountValue,
+        ),
+        customerId: widget.customer.id,
+      );
     }
   }
 
@@ -356,18 +415,31 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
     _saveCurrentDraft();
   }
 
-  Future<void> _addOtherItem() async {
+  Future<void> _addOtherItem({int? editIndex}) async {
     final s = AppLocalizations.of(context);
-    final itemNameCtrl = TextEditingController();
-    final detailsCtrl = TextEditingController();
-    final notesCtrl = TextEditingController();
-    final rateCtrl = TextEditingController();
-    double qty = 1;
-    bool rateEditedManually = false;
-    String unit =
-        const bool.fromEnvironment('STANDALONE_LOCAL', defaultValue: false)
+    final editingItem = editIndex != null ? _items[editIndex] : null;
+    final itemNameCtrl =
+        TextEditingController(text: editingItem?.itemName ?? '');
+    final detailsCtrl =
+        TextEditingController(text: editingItem?.description ?? '');
+    final notesCtrl = TextEditingController(text: editingItem?.notes ?? '');
+    final initialRate = editingItem?.unitPrice ?? 0.0;
+    final rateCtrl = TextEditingController(
+      text: initialRate > 0
+          ? CustomerRateComparisonChips.formatPrice(initialRate)
+          : '',
+    );
+    double qty = editingItem?.quantity ?? 1;
+    bool rateEditedManually = editingItem != null && initialRate > 0;
+    const defaultUnitList = bool.fromEnvironment('STANDALONE_LOCAL',
+            defaultValue: false)
+        ? <String>['Piece', 'Meter', 'Litre', 'Kg', 'Packet', 'Box']
+        : <String>['Box', 'Carton', 'Bundle', 'Bag', 'Piece', 'Kg'];
+    String unit = editingItem?.unit ??
+        (const bool.fromEnvironment('STANDALONE_LOCAL', defaultValue: false)
             ? 'Piece'
-            : 'Box';
+            : 'Box');
+    final unitOptions = <String>{...defaultUnitList, unit}.toList();
 
     await _rateHistoryFuture;
     if (!mounted) {
@@ -477,29 +549,9 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
                       onSelected: (v) => setModalState(() => qty = v),
                     ),
                     DropdownButtonFormField<String>(
-                      initialValue: const bool.fromEnvironment('STANDALONE_LOCAL',
-                              defaultValue: false)
-                          ? 'Piece'
-                          : 'Box',
+                      initialValue: unit,
                       decoration: InputDecoration(labelText: s.t('unit')),
-                      items: (const bool.fromEnvironment('STANDALONE_LOCAL',
-                                  defaultValue: false)
-                              ? const <String>[
-                                  'Piece',
-                                  'Meter',
-                                  'Litre',
-                                  'Kg',
-                                  'Packet',
-                                  'Box'
-                                ]
-                              : const <String>[
-                                  'Box',
-                                  'Carton',
-                                  'Bundle',
-                                  'Bag',
-                                  'Piece',
-                                  'Kg'
-                                ])
+                      items: unitOptions
                           .map((e) => DropdownMenuItem<String>(
                               value: e, child: Text(e)))
                           .toList(),
@@ -584,8 +636,21 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
     }
 
     if (result != null) {
-      final addedItem = result;
-      final didAdd = await _addOrHandleDuplicateItem(addedItem);
+      final updatedItem = result;
+      if (editIndex != null) {
+        if (!mounted) return;
+        setState(() {
+          _items[editIndex] = updatedItem;
+        });
+        _saveCurrentDraft();
+        TopNotificationService.showTopNotification(
+          context: context,
+          message: 'Updated "${updatedItem.itemName}" in cart',
+          duration: const Duration(seconds: 2),
+        );
+        return;
+      }
+      final didAdd = await _addOrHandleDuplicateItem(updatedItem);
       if (!didAdd) return;
       _saveCurrentDraft();
       if (mounted) {
@@ -602,11 +667,21 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
     final name = rawName.trim();
     if (name.isEmpty) return;
 
+    await _rateHistoryFuture;
+    if (!mounted) return;
+
     final rateCtrl = TextEditingController();
     double qty = 1;
+    bool rateEditedManually = false;
     String unit = const bool.fromEnvironment('STANDALONE_LOCAL', defaultValue: false)
         ? 'Piece'
         : 'Box';
+
+    final rememberedInitial = _customerRateHistory.findRate(itemName: name, unit: unit);
+    if (rememberedInitial != null && rememberedInitial.unitPrice > 0) {
+      rateCtrl.text =
+          CustomerRateComparisonChips.formatPrice(rememberedInitial.unitPrice);
+    }
 
     final DraftOrderItem? added;
     try {
@@ -615,6 +690,8 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
+          final lastRate = _customerRateHistory.findRate(itemName: name, unit: unit);
+          final currentRate = double.tryParse(rateCtrl.text.trim()) ?? 0.0;
           return Padding(
             padding: EdgeInsets.only(
               left: 20,
@@ -660,6 +737,9 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
                   const SizedBox(height: 16),
                   TextField(
                     controller: rateCtrl,
+                    onChanged: (_) => setSheetState(() {
+                      rateEditedManually = true;
+                    }),
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
                     decoration: const InputDecoration(
@@ -667,6 +747,19 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
                       prefixText: '₹ ',
                       border: OutlineInputBorder(),
                     ),
+                  ),
+                  const SizedBox(height: 6),
+                  CustomerRateComparisonChips(
+                    currentPrice: currentRate,
+                    catalogMaxPrice: 0.0,
+                    lastRate: lastRate,
+                    onSelectRate: (val) {
+                      setSheetState(() {
+                        rateEditedManually = true;
+                        rateCtrl.text =
+                            CustomerRateComparisonChips.formatPrice(val);
+                      });
+                    },
                   ),
                   const SizedBox(height: 14),
                   Row(
@@ -719,7 +812,22 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
                                       value: u, child: Text(u)))
                                   .toList(),
                               onChanged: (val) {
-                                if (val != null) setSheetState(() => unit = val);
+                                if (val != null) {
+                                  setSheetState(() {
+                                    unit = val;
+                                    if (!rateEditedManually) {
+                                      final r = _customerRateHistory.findRate(
+                                          itemName: name, unit: val);
+                                      if (r != null && r.unitPrice > 0) {
+                                        rateCtrl.text =
+                                            CustomerRateComparisonChips.formatPrice(
+                                                r.unitPrice);
+                                      } else {
+                                        rateCtrl.clear();
+                                      }
+                                    }
+                                  });
+                                }
                               },
                             ),
                           ],
@@ -727,7 +835,11 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 10),
+                  QuantityPresets(
+                    onSelected: (v) => setSheetState(() => qty = v),
+                  ),
+                  const SizedBox(height: 16),
                   FilledButton.icon(
                     style: FilledButton.styleFrom(
                       backgroundColor: const Color(0xFF0F766E),
@@ -736,20 +848,33 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
                     onPressed: () async {
                       final enteredRate =
                           double.tryParse(rateCtrl.text.trim()) ?? 0.0;
-                      final newProd = Product(
-                        name: name,
-                        category: 'Custom / Other',
-                        isActive: true,
-                        needsReview: true,
-                        configuration: ProductConfiguration(
-                          steps: const [],
-                          defaultUnit: unit,
-                          unitOptions: [unit],
-                          basePrice: enteredRate,
-                        ),
-                      );
-                      final pid =
-                          await widget.productRepository.upsertProduct(newProd);
+                      final existing =
+                          await widget.productRepository.searchProducts(name);
+                      final matched = existing.cast<Product?>().firstWhere(
+                            (p) =>
+                                p?.name.trim().toLowerCase() ==
+                                name.toLowerCase(),
+                            orElse: () => null,
+                          );
+                      final int pid;
+                      if (matched != null && matched.id != null) {
+                        pid = matched.id!;
+                      } else {
+                        final newProd = Product(
+                          name: name,
+                          category: 'Custom / Other',
+                          isActive: true,
+                          needsReview: true,
+                          configuration: ProductConfiguration(
+                            steps: const [],
+                            defaultUnit: unit,
+                            unitOptions: [unit],
+                            basePrice: enteredRate,
+                          ),
+                        );
+                        pid = await widget.productRepository
+                            .upsertProduct(newProd);
+                      }
 
                       final orderItem = DraftOrderItem(
                         productId: pid,
@@ -844,17 +969,18 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
           final item = _items[itemIndex];
           return OrderItemCard(
             item: item,
-            onEdit: item.isOtherItem || item.productId == null
-                ? null
-                : () async {
-                    final pid = item.productId;
-                    if (pid == null) return;
-                    final product =
-                        await widget.productRepository.getProductById(pid);
-                    if (product != null && context.mounted) {
-                      await _selectProduct(product, editIndex: itemIndex);
-                    }
-                  },
+            onEdit: () async {
+              if (item.isOtherItem || item.productId == null) {
+                await _addOtherItem(editIndex: itemIndex);
+                return;
+              }
+              final pid = item.productId!;
+              final product =
+                  await widget.productRepository.getProductById(pid);
+              if (product != null && context.mounted) {
+                await _selectProduct(product, editIndex: itemIndex);
+              }
+            },
             onDelete: () => _deleteItem(itemIndex),
           );
         }
@@ -904,19 +1030,21 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
                             style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                           ),
                         ),
-                        if (!item.isOtherItem && item.productId != null)
-                          InkWell(
-                            onTap: () async {
-                              final pid = item.productId;
-                              if (pid == null) return;
-                              final product = await widget.productRepository
-                                  .getProductById(pid);
-                              if (product != null && context.mounted) {
-                                await _selectProduct(product, editIndex: i);
-                              }
-                            },
-                            child: const Icon(Icons.edit_outlined, size: 16, color: Colors.blue),
-                          ),
+                        InkWell(
+                          onTap: () async {
+                            if (item.isOtherItem || item.productId == null) {
+                              await _addOtherItem(editIndex: i);
+                              return;
+                            }
+                            final pid = item.productId!;
+                            final product = await widget.productRepository
+                                .getProductById(pid);
+                            if (product != null && context.mounted) {
+                              await _selectProduct(product, editIndex: i);
+                            }
+                          },
+                          child: const Icon(Icons.edit_outlined, size: 16, color: Colors.blue),
+                        ),
                         const SizedBox(width: 8),
                         InkWell(
                           onTap: () => _deleteItem(i),
@@ -1032,7 +1160,7 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
                         ),
                         IconButton(
                           icon: const Icon(Icons.close, size: 18),
-                          onPressed: _clearDraft,
+                          onPressed: () => _clearDraft(confirm: false),
                         ),
                       ],
                     ),
@@ -1201,7 +1329,40 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
                         ],
                       ),
               ),
-              // Show Current Order ONLY when NOT searching
+              // Show Current Order when NOT searching; show slim cart strip while searching
+              if (isSearching && _items.isNotEmpty)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(top: 6),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF0FDFA),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFF99F6E4)),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'In Cart: ${_items.length} ${_items.length == 1 ? 'item' : 'items'}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 12.5,
+                          color: Color(0xFF0F766E),
+                        ),
+                      ),
+                      Text(
+                        'Est: ₹${_items.fold<double>(0, (sum, i) => sum + (i.unitPrice ?? 0) * i.quantity).toStringAsFixed(0)}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 12.5,
+                          color: Color(0xFF0F766E),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               if (!isSearching) ...<Widget>[
                 Container(
                   width: double.infinity,
@@ -1232,29 +1393,64 @@ class _ProductSelectionScreenState extends State<ProductSelectionScreen> {
 
               ],
               const SizedBox(height: 10),
-              LargeActionButton(
-                label: widget.existingOrderId == null
-                    ? s.t('createOrderCta')
-                    : 'ADD TO ORDER',
-                onTap: _items.isEmpty
-                    ? null
-                    : () {
-                        final draft = DraftOrder(
-                            customer: widget.customer,
-                            items: List<DraftOrderItem>.from(_items));
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute<void>(
-                            builder: (_) => OrderPreviewScreen(
-                              draftOrder: draft,
-                              orderRepository: widget.orderRepository,
-                              existingOrderId: widget.existingOrderId,
-                              customerRateHistory: _customerRateHistory,
-                              productRepository: widget.productRepository,
-                            ),
-                          ),
-                        );
-                      },
+              Builder(
+                builder: (context) {
+                  final est = _items.fold<double>(
+                    0,
+                    (sum, i) => sum + (i.unitPrice ?? 0) * i.quantity,
+                  );
+                  final baseLabel = widget.existingOrderId == null
+                      ? s.t('createOrderCta')
+                      : 'ADD TO ORDER';
+                  final ctaLabel = _items.isEmpty
+                      ? baseLabel
+                      : '$baseLabel (${_items.length}${est > 0 ? ' • ₹${est % 1 == 0 ? est.toInt() : est.toStringAsFixed(0)}' : ''})';
+                  return LargeActionButton(
+                    label: ctaLabel,
+                    onTap: _items.isEmpty
+                        ? null
+                        : () async {
+                            final draft = DraftOrder(
+                              customer: widget.customer,
+                              items: List<DraftOrderItem>.from(_items),
+                              applyGst: _applyGst,
+                              gstRate: _gstRate,
+                              otherCharges:
+                                  List<OtherCharge>.from(_otherCharges),
+                              applyDiscount: _applyDiscount,
+                              discountType: _discountType,
+                              discountValue: _discountValue,
+                            );
+                            final editedDraft = await Navigator.push<DraftOrder>(
+                              context,
+                              MaterialPageRoute<DraftOrder>(
+                                builder: (_) => OrderPreviewScreen(
+                                  draftOrder: draft,
+                                  orderRepository: widget.orderRepository,
+                                  existingOrderId: widget.existingOrderId,
+                                  customerRateHistory: _customerRateHistory,
+                                  productRepository: widget.productRepository,
+                                ),
+                              ),
+                            );
+                            if (editedDraft != null && mounted) {
+                              setState(() {
+                                _items
+                                  ..clear()
+                                  ..addAll(editedDraft.items);
+                                _applyGst = editedDraft.applyGst;
+                                _gstRate = editedDraft.gstRate;
+                                _otherCharges = List<OtherCharge>.from(
+                                    editedDraft.otherCharges);
+                                _applyDiscount = editedDraft.applyDiscount;
+                                _discountType = editedDraft.discountType;
+                                _discountValue = editedDraft.discountValue;
+                              });
+                              _saveCurrentDraft();
+                            }
+                          },
+                  );
+                },
               ),
             ],
           ),

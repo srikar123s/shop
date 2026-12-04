@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'dart:async';
 
 import 'package:shop/database/database_helper.dart';
+import 'package:shop/l10n/app_localizations.dart';
 import 'package:shop/models/product.dart';
 import 'package:shop/services/shop_sync_service.dart';
 import 'package:sqflite/sqflite.dart';
@@ -92,15 +93,34 @@ class ProductRepository {
   }) async {
     final db = await _databaseHelper.database;
     final normalized = query.trim().toLowerCase();
+    final terms = <String>{
+      if (normalized.isNotEmpty) normalized,
+      if (normalized.isNotEmpty)
+        ...AppLocalizations.reverseCatalogSearchTerms(normalized),
+    }.toList();
+
+    String? whereClause;
+    List<Object?>? whereArgs;
+    if (terms.isEmpty) {
+      whereClause = 'is_active = 1 AND deleted_at IS NULL';
+    } else {
+      final termClauses = <String>[];
+      final args = <Object?>[];
+      for (final term in terms) {
+        termClauses.add(
+          '(LOWER(name) LIKE ? OR LOWER(category) LIKE ? OR LOWER(configuration) LIKE ?)',
+        );
+        args.addAll(['%$term%', '%$term%', '%$term%']);
+      }
+      whereClause =
+          'is_active = 1 AND deleted_at IS NULL AND (${termClauses.join(' OR ')})';
+      whereArgs = args;
+    }
+
     final result = await db.query(
       'products',
-      where: normalized.isEmpty
-          ? 'is_active = 1 AND deleted_at IS NULL'
-          : '''is_active = 1 AND deleted_at IS NULL AND
-            (LOWER(name) LIKE ? OR LOWER(category) LIKE ? OR LOWER(configuration) LIKE ?)''',
-      whereArgs: normalized.isEmpty
-          ? null
-          : <Object?>['%$normalized%', '%$normalized%', '%$normalized%'],
+      where: whereClause,
+      whereArgs: whereArgs,
       orderBy: 'name COLLATE NOCASE ASC',
       limit: limit,
       offset: offset,

@@ -70,8 +70,21 @@ extension ShopSyncOutbox on ShopSyncService {
     } catch (_) {}
   }
 
+  /// Returns the number of local mutations queued in `sync_outbox`.
+  Future<int> getPendingOutboxCount() async {
+    try {
+      final db = await _dbHelper.database;
+      final rows =
+          await db.rawQuery('SELECT COUNT(*) as cnt FROM sync_outbox');
+      if (rows.isEmpty) return 0;
+      return (rows.first['cnt'] as num?)?.toInt() ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   /// Flushes due entries from the durable `sync_outbox` table to Firestore.
-  Future<int> flushSyncOutbox() async {
+  Future<int> flushSyncOutbox({bool forceImmediate = false}) async {
     if (_isFlushingOutbox || _currentShop == null || !_isFirebaseAvailable) {
       return 0;
     }
@@ -82,8 +95,8 @@ extension ShopSyncOutbox on ShopSyncService {
       final nowIso = DateTime.now().toIso8601String();
       final dueRows = await db.query(
         'sync_outbox',
-        where: 'next_retry_at <= ?',
-        whereArgs: [nowIso],
+        where: forceImmediate ? null : 'next_retry_at <= ?',
+        whereArgs: forceImmediate ? null : [nowIso],
         orderBy: 'id ASC',
         limit: 100,
       );

@@ -12,7 +12,8 @@ extension DatabaseAnalyticsDao on DatabaseHelper {
 
       final orderRows = await db.query(
         'orders',
-        where: 'deleted_at IS NULL AND created_at >= ? AND created_at < ?',
+        where:
+            "deleted_at IS NULL AND COALESCE(notes, '') NOT LIKE '%khata_debit%' AND created_at >= ? AND created_at < ?",
         whereArgs: [startOfDay, nextDay],
       );
 
@@ -224,7 +225,10 @@ extension DatabaseAnalyticsDao on DatabaseHelper {
   }) async {
     final db = await database;
 
-    final orderWhereParts = <String>['o.deleted_at IS NULL'];
+    final orderWhereParts = <String>[
+      'o.deleted_at IS NULL',
+      "COALESCE(o.notes, '') NOT LIKE '%khata_debit%'",
+    ];
     final orderWhereArgs = <Object?>[];
 
     if (startDate != null) {
@@ -558,6 +562,7 @@ extension DatabaseAnalyticsDao on DatabaseHelper {
       SELECT 
         p.name as item_name,
         p.category,
+        p.configuration,
         COALESCE(s.total_qty, 0.0) as total_qty
       FROM products p
       LEFT JOIN (
@@ -570,11 +575,29 @@ extension DatabaseAnalyticsDao on DatabaseHelper {
         $orderWhereClause
         GROUP BY oi.product_id
       ) s ON s.product_id = p.id
-      WHERE p.is_active = 1
+      WHERE p.is_active = 1 AND p.deleted_at IS NULL
       ORDER BY total_qty ASC, p.name ASC
       LIMIT 10
     ''';
-    final leastProdRows = await db.rawQuery(leastProductsQuery, orderWhereArgs);
+    final rawLeastRows = await db.rawQuery(leastProductsQuery, orderWhereArgs);
+    final leastProdRows = rawLeastRows.map((r) {
+      String unit = '';
+      final cfgRaw = r['configuration'] as String?;
+      if (cfgRaw != null && cfgRaw.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(cfgRaw);
+          if (decoded is Map) {
+            unit = (decoded['defaultUnit'] as String?) ?? '';
+          }
+        } catch (_) {}
+      }
+      return <String, Object?>{
+        'item_name': r['item_name'],
+        'category': r['category'],
+        'unit': unit,
+        'total_qty': r['total_qty'],
+      };
+    }).toList();
 
     // 11. Dead Stock Alert (0 sales in catalog for current filter)
     final deadStockWhereSubquery = orderWhereClause.isEmpty

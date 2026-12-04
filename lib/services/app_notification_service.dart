@@ -20,6 +20,7 @@ import 'package:shop/screens/history_screen.dart';
 import 'package:shop/screens/khata_book_screen.dart';
 import 'package:shop/screens/procurement_screen.dart';
 import 'package:shop/screens/simple_product_admin_screen.dart';
+import 'package:shop/screens/storage_management_screen.dart';
 import 'package:shop/services/backup_service.dart';
 
 enum NotificationScheduleMode {
@@ -1057,7 +1058,13 @@ class AppNotificationService {
           builder: (_) => const DeliveryPartnersScreen(),
         ),
       );
-    } else if (payload == 'backup' || payload == 'unpriced_items') {
+    } else if (payload == 'backup') {
+      nav.push(
+        MaterialPageRoute<void>(
+          builder: (_) => const StorageManagementScreen(),
+        ),
+      );
+    } else if (payload == 'unpriced_items') {
       nav.push(
         MaterialPageRoute<void>(
           builder: (_) => HistoryScreen(
@@ -1065,9 +1072,7 @@ class AppNotificationService {
             backupService: backupSvc,
             customerRepository: custRepo,
             productRepository: prodRepo,
-            initialFilter: payload == 'unpriced_items'
-                ? HistoryFilter.pending
-                : HistoryFilter.all,
+            initialFilter: HistoryFilter.pending,
           ),
         ),
       );
@@ -1780,7 +1785,9 @@ class AppNotificationService {
           final todayOrders = await db.rawQuery('''
             SELECT COUNT(*) as count, COALESCE(SUM(estimate_total), 0.0) as total_sales
             FROM orders
-            WHERE date(created_at) = ? AND LOWER(status) IN ('completed', 'closed')
+            WHERE date(created_at) = ?
+              AND deleted_at IS NULL
+              AND LOWER(status) IN ('completed', 'closed')
           ''', [todayIso]);
           final totalSales =
               (todayOrders.first['total_sales'] as num?)?.toDouble() ?? 0.0;

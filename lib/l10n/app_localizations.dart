@@ -37,6 +37,19 @@ class AppLocalizations {
     }
     return value;
   }
+
+  /// Resolves Telugu catalog search input back to matching English catalog keys.
+  static List<String> reverseCatalogSearchTerms(String query) {
+    final normalized = query.trim().toLowerCase();
+    if (normalized.isEmpty) return const <String>[];
+    final matches = <String>{};
+    for (final entry in catalogTe.entries) {
+      if (entry.value.toLowerCase().contains(normalized)) {
+        matches.add(entry.key.toLowerCase());
+      }
+    }
+    return matches.toList();
+  }
 }
 
 class _AppLocalizationsDelegate

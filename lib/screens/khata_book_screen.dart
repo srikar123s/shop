@@ -3,6 +3,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:shop/database/database_helper.dart';
 import 'package:shop/l10n/app_localizations.dart';
@@ -134,9 +135,12 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
 
       final name = (item['customer_name'] as String?)?.toLowerCase() ?? '';
       final phone = (item['customer_phone'] as String?)?.toLowerCase() ?? '';
+      final locText =
+          (item['customer_location'] as String?)?.toLowerCase() ?? '';
       if (query.isNotEmpty &&
           !name.contains(query) &&
-          !phone.contains(query)) {
+          !phone.contains(query) &&
+          !locText.contains(query)) {
         return false;
       }
       return true;
@@ -161,6 +165,16 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
         final nameB = (b['customer_name'] as String? ?? '').toLowerCase();
         return nameA.compareTo(nameB);
       });
+    } else if (_sortBy == 'recent') {
+      DateTime latestActivity(Map<String, dynamic> row) {
+        final ord = DateTime.tryParse(row['last_order_date']?.toString() ?? '');
+        final pay = DateTime.tryParse(row['last_payment_date']?.toString() ?? '');
+        if (ord == null) return pay ?? DateTime.fromMillisecondsSinceEpoch(0);
+        if (pay == null) return ord;
+        return ord.isAfter(pay) ? ord : pay;
+      }
+
+      list.sort((a, b) => latestActivity(b).compareTo(latestActivity(a)));
     }
 
     _filteredList = list;
@@ -177,7 +191,7 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
     try {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['xlsx', 'xls', 'csv'],
+        allowedExtensions: ['xlsx', 'csv'],
       );
       if (result == null || result.files.isEmpty || result.files.first.path == null) {
         return;
@@ -278,13 +292,17 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
       }
 
       if (phoneToMsg != null && phoneToMsg.isNotEmpty) {
-        final clean = phoneToMsg.replaceAll(RegExp(r'[^0-9]'), '');
-        final fullPhone = clean.length == 10 ? '91$clean' : clean;
-        final uri = Uri.parse(
-            'https://wa.me/$fullPhone?text=${Uri.encodeComponent(text)}');
+        final fullPhone = Customer.formatWhatsAppPhone(phoneToMsg);
+        final encoded = Uri.encodeComponent(text);
+        final appUri = Uri.parse('whatsapp://send?phone=$fullPhone&text=$encoded');
+        final webUri = Uri.parse('https://wa.me/$fullPhone?text=$encoded');
         try {
-          if (await canLaunchUrl(uri)) {
-            await launchUrl(uri, mode: LaunchMode.externalApplication);
+          if (await canLaunchUrl(appUri)) {
+            await launchUrl(appUri, mode: LaunchMode.externalApplication);
+            return;
+          }
+          if (await canLaunchUrl(webUri)) {
+            await launchUrl(webUri, mode: LaunchMode.externalApplication);
             return;
           }
         } catch (_) {}
@@ -320,14 +338,15 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
                 '${upiId.isNotEmpty ? "\nPay instantly via UPI: *$upiId*" : ""}'
                 '\nPlease clear this balance today to avoid disruption in credit supply.\nThank you! - *$shopName*',
       },
-      {
-        'title': '🚀 Instant 1-Tap UPI Link',
-        'desc': 'Opens GPay/PhonePe with exact amount pre-filled',
-        'text':
-            '💳 *Pay Bill Instantly - $shopName*\nCustomer: *$customerName*\nAmount Due: *₹ $dueStr*\n'
-                '${upiId.isNotEmpty ? "Scan & Pay UPI ID: *$upiId*\nClick to pay now: upi://pay?pa=$upiId&pn=${Uri.encodeComponent(shopName)}&am=$dueStr&cu=INR\n" : ""}'
-                'Thank you! - *$shopName*',
-      },
+      if (upiId.trim().isNotEmpty)
+        {
+          'title': '💳 Clear Amount + UPI Details',
+          'desc': 'Includes your UPI ID & exact balance for fast GPay/PhonePe payment',
+          'text':
+              '💳 *Pay Bill Easily - $shopName*\nCustomer: *$customerName*\nAmount Due: *₹ $dueStr*\n'
+                  'UPI ID: *${upiId.trim()}*\n_(Open GPay / PhonePe / Paytm → Pay to UPI ID above)_\n'
+                  'Thank you! - *$shopName*',
+        },
     ];
 
     showModalBottomSheet<void>(
@@ -420,9 +439,11 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
               : balanceDue.toStringAsFixed(2))
           : '',
     );
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     final notesCtrl = TextEditingController();
     String paymentMode = 'Cash';
-    bool sendWhatsAppReceipt = false;
+    bool sendWhatsAppReceipt = prefs.getBool('khata_send_wa_receipt') ?? false;
 
     try {
       final received = await showDialog<bool>(
@@ -494,7 +515,9 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
                         label: Text('Full (₹${balanceDue.toStringAsFixed(0)})'),
                         backgroundColor: Colors.teal.shade50,
                         onPressed: () => setDState(() {
-                          amountCtrl.text = balanceDue.toStringAsFixed(2);
+                          amountCtrl.text = balanceDue % 1 == 0
+                              ? balanceDue.toInt().toString()
+                              : balanceDue.toStringAsFixed(2);
                         }),
                       ),
                     ActionChip(
@@ -546,8 +569,8 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
                   builder: (context) {
                     final entered =
                         double.tryParse(amountCtrl.text.trim()) ?? 0.0;
-                    if (entered > balanceDue && balanceDue > 0) {
-                      final advance = entered - balanceDue;
+                    if (entered > balanceDue && entered > 0) {
+                      final advance = balanceDue <= 0 ? entered : entered - balanceDue;
                       return Container(
                         margin: const EdgeInsets.only(top: 8),
                         padding: const EdgeInsets.all(8),
@@ -564,7 +587,9 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
-                                'Current due is ₹${balanceDue.toStringAsFixed(2)}. The extra ₹${advance.toStringAsFixed(2)} will be considered as ADVANCE PAYMENT and will be settled with future bills.',
+                                balanceDue > 0
+                                    ? 'Current due is ₹${balanceDue.toStringAsFixed(2)}. The extra ₹${advance.toStringAsFixed(2)} will be credited as ADVANCE PAYMENT for future bills.'
+                                    : 'No pending due. ₹${advance.toStringAsFixed(2)} will be credited as ADVANCE PAYMENT for future bills.',
                                 style: TextStyle(
                                     fontSize: 11,
                                     color: Colors.amber.shade900,
@@ -627,8 +652,11 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
                   title: const Text('Send WhatsApp confirmation receipt',
                       style: TextStyle(fontSize: 12)),
                   value: sendWhatsAppReceipt,
-                  onChanged: (val) =>
-                      setDState(() => sendWhatsAppReceipt = val ?? false),
+                  onChanged: (val) {
+                    final next = val ?? false;
+                    prefs.setBool('khata_send_wa_receipt', next);
+                    setDState(() => sendWhatsAppReceipt = next);
+                  },
                 ),
               ],
             ),
@@ -816,8 +844,9 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
   }
 
   Future<void> _exportMarketSummary() async {
+    final targetList = _filteredList.isNotEmpty ? _filteredList : _khataList;
     await InvoicePdfService.instance.shareKhataMarketSummary(
-      _khataList,
+      targetList,
       _metrics,
     );
   }
@@ -1239,6 +1268,10 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
                     PopupMenuItem(
                       value: 'name_asc',
                       child: Text(AppLocalizations.of(ctx).t('sortNameAsc')),
+                    ),
+                    const PopupMenuItem(
+                      value: 'recent',
+                      child: Text('Recent Activity'),
                     ),
                   ],
                 ),
@@ -1727,31 +1760,32 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
                                               onPressed: () =>
                                                   _shareCustomerStatement(item),
                                             ),
-                                            if (hasDue) ...[
-                                              OutlinedButton.icon(
-                                                style: OutlinedButton.styleFrom(
-                                                  visualDensity:
-                                                      VisualDensity.compact,
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                      horizontal: 8,
-                                                      vertical: 4),
-                                                  foregroundColor:
-                                                      const Color(0xFF25D366),
-                                                  side: const BorderSide(
-                                                      color: Color(0xFF25D366)),
+                                              if (hasDue) ...[
+                                                OutlinedButton.icon(
+                                                  style: OutlinedButton.styleFrom(
+                                                    visualDensity:
+                                                        VisualDensity.compact,
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                        horizontal: 8,
+                                                        vertical: 4),
+                                                    foregroundColor:
+                                                        const Color(0xFF25D366),
+                                                    side: const BorderSide(
+                                                        color: Color(0xFF25D366)),
+                                                  ),
+                                                  icon: const Icon(
+                                                      Icons.chat_outlined,
+                                                      size: 14),
+                                                  label: const Text('Remind',
+                                                      style: TextStyle(
+                                                          fontSize: 12)),
+                                                  onPressed: () =>
+                                                      _showWhatsAppReminderOptions(
+                                                          item),
                                                 ),
-                                                icon: const Icon(
-                                                    Icons.chat_outlined,
-                                                    size: 14),
-                                                label: const Text('Remind',
-                                                    style: TextStyle(
-                                                        fontSize: 12)),
-                                                onPressed: () =>
-                                                    _showWhatsAppReminderOptions(
-                                                        item),
-                                              ),
-                                              const SizedBox(width: 6),
+                                                const SizedBox(width: 6),
+                                              ],
                                               FilledButton.icon(
                                                 style: FilledButton.styleFrom(
                                                   visualDensity:
@@ -1767,14 +1801,16 @@ class _KhataBookScreenState extends State<KhataBookScreen> {
                                                     Icons.payments_outlined,
                                                     size: 14),
                                                 label: Text(
-                                                    AppLocalizations.of(context).t('receiveRupeeBtn'),
+                                                    hasDue
+                                                        ? AppLocalizations.of(context)
+                                                            .t('receiveRupeeBtn')
+                                                        : 'Advance ₹',
                                                     style: const TextStyle(
                                                         fontSize: 12)),
                                                 onPressed: () =>
                                                     _showQuickReceivePaymentDialog(
                                                         item),
                                               ),
-                                            ],
                                           ],
                                         ),
                                       ],

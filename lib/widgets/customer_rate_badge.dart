@@ -2,6 +2,188 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:shop/models/customer_rate_history.dart';
 
+/// Opens a lightweight dialog to override an order item's unit price for the
+/// current customer/order without altering the catalog max rate.
+Future<double?> showCustomItemRateDialog({
+  required BuildContext context,
+  required String title,
+  required String unit,
+  required double currentPrice,
+  required double catalogMaxPrice,
+  CustomerLastRate? lastRate,
+}) {
+  return showDialog<double>(
+    context: context,
+    builder: (_) => _CustomItemRateDialog(
+      title: title,
+      unit: unit,
+      currentPrice: currentPrice,
+      catalogMaxPrice: catalogMaxPrice,
+      lastRate: lastRate,
+    ),
+  );
+}
+
+class _CustomItemRateDialog extends StatefulWidget {
+  const _CustomItemRateDialog({
+    required this.title,
+    required this.unit,
+    required this.currentPrice,
+    required this.catalogMaxPrice,
+    this.lastRate,
+  });
+
+  final String title;
+  final String unit;
+  final double currentPrice;
+  final double catalogMaxPrice;
+  final CustomerLastRate? lastRate;
+
+  @override
+  State<_CustomItemRateDialog> createState() => _CustomItemRateDialogState();
+}
+
+class _CustomItemRateDialogState extends State<_CustomItemRateDialog> {
+  late final TextEditingController _ctrl;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(
+      text: widget.currentPrice > 0
+          ? CustomerRateComparisonChips.formatPrice(widget.currentPrice)
+          : '',
+    );
+    if (_ctrl.text.isNotEmpty) {
+      _ctrl.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _ctrl.text.length,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final parsed = double.tryParse(_ctrl.text.trim());
+    if (parsed == null || parsed <= 0) {
+      setState(() {
+        _errorText = 'Enter a rate greater than 0';
+      });
+      return;
+    }
+    Navigator.pop(context, parsed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lastVal = widget.lastRate?.unitPrice ?? 0.0;
+    final catalogMax = widget.catalogMaxPrice;
+
+    return AlertDialog(
+      title: Text(
+        widget.title,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _ctrl,
+              autofocus: true,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _submit(),
+              onChanged: (_) {
+                if (_errorText != null) {
+                  setState(() => _errorText = null);
+                }
+              },
+              decoration: InputDecoration(
+                labelText: 'Custom Rate per ${widget.unit} (₹)',
+                prefixText: '₹ ',
+                border: const OutlineInputBorder(),
+                isDense: true,
+                errorText: _errorText,
+              ),
+            ),
+            if (lastVal > 0 || catalogMax > 0) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  if (lastVal > 0)
+                    ActionChip(
+                      label: Text(
+                        'Last: ₹${CustomerRateComparisonChips.formatPrice(lastVal)}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF0F766E),
+                        ),
+                      ),
+                      backgroundColor: const Color(0xFFF0FDFA),
+                      side: const BorderSide(color: Color(0xFF5EEAD4)),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        _ctrl.text =
+                            CustomerRateComparisonChips.formatPrice(lastVal);
+                        setState(() => _errorText = null);
+                      },
+                    ),
+                  if (catalogMax > 0)
+                    ActionChip(
+                      label: Text(
+                        'Max: ₹${CustomerRateComparisonChips.formatPrice(catalogMax)}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF92400E),
+                        ),
+                      ),
+                      backgroundColor: const Color(0xFFFFFBEB),
+                      side: const BorderSide(color: Color(0xFFFCD34D)),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        _ctrl.text =
+                            CustomerRateComparisonChips.formatPrice(catalogMax);
+                        setState(() => _errorText = null);
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFF0F766E),
+          ),
+          onPressed: _submit,
+          child: const Text('Apply'),
+        ),
+      ],
+    );
+  }
+}
+
 /// Displays compact status & 1-tap rate switching controls comparing the active
 /// [currentPrice] against a customer's [lastRate] and the catalog [catalogMaxPrice].
 class CustomerRateComparisonChips extends StatelessWidget {
@@ -12,6 +194,7 @@ class CustomerRateComparisonChips extends StatelessWidget {
     this.lastRate,
     this.onSelectRate,
     this.showDateOnLast = false,
+    this.catalogRaisedAfterLastOrder = false,
   });
 
   final double currentPrice;
@@ -19,6 +202,7 @@ class CustomerRateComparisonChips extends StatelessWidget {
   final CustomerLastRate? lastRate;
   final ValueChanged<double>? onSelectRate;
   final bool showDateOnLast;
+  final bool catalogRaisedAfterLastOrder;
 
   static String formatPrice(double value) {
     if (value % 1 == 0) return value.toInt().toString();
@@ -72,14 +256,22 @@ class CustomerRateComparisonChips extends StatelessWidget {
     }
 
     if (hasMax && !isAtMax) {
+      final raised = catalogRaisedAfterLastOrder && hasLast;
       chips.add(
         _RateActionChip(
-          prefix: 'Max: ₹${formatPrice(catalogMaxPrice)}',
+          prefix: raised
+              ? 'Max raised ↑ ₹${formatPrice(catalogMaxPrice)}'
+              : 'Max: ₹${formatPrice(catalogMaxPrice)}',
           actionLabel: 'Use Max',
-          bgColor: const Color(0xFFFFFBEB),
-          borderColor: const Color(0xFFFCD34D),
-          textColor: const Color(0xFF92400E),
-          actionBgColor: const Color(0xFFD97706),
+          leadingIcon: raised ? Icons.trending_up_rounded : null,
+          bgColor:
+              raised ? const Color(0xFFFEF3C7) : const Color(0xFFFFFBEB),
+          borderColor:
+              raised ? const Color(0xFFF59E0B) : const Color(0xFFFCD34D),
+          textColor:
+              raised ? const Color(0xFF78350F) : const Color(0xFF92400E),
+          actionBgColor:
+              raised ? const Color(0xFFB45309) : const Color(0xFFD97706),
           onTap: onSelectRate == null ? null : () => onSelectRate!(catalogMaxPrice),
         ),
       );
@@ -152,6 +344,7 @@ class _RateActionChip extends StatelessWidget {
     required this.borderColor,
     required this.textColor,
     required this.actionBgColor,
+    this.leadingIcon,
     this.onTap,
   });
 
@@ -161,6 +354,7 @@ class _RateActionChip extends StatelessWidget {
   final Color borderColor;
   final Color textColor;
   final Color actionBgColor;
+  final IconData? leadingIcon;
   final VoidCallback? onTap;
 
   @override
@@ -175,11 +369,15 @@ class _RateActionChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (leadingIcon != null) ...[
+            Icon(leadingIcon, size: 12, color: textColor),
+            const SizedBox(width: 3),
+          ],
           Text(
             prefix,
             style: TextStyle(
               fontSize: 11,
-              fontWeight: FontWeight.w600,
+              fontWeight: FontWeight.w700,
               color: textColor,
             ),
           ),

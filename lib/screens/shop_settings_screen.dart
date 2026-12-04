@@ -1458,6 +1458,7 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
                             .setPriceCautionEnabled(val);
                         if (!mounted) return;
                         setState(() => _priceCautionEnabled = val);
+                        _syncNotificationSchedule();
                       },
                     ),
                   ),
@@ -1511,6 +1512,7 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen>
                                         .setPriceCautionDays(d);
                                     if (!mounted) return;
                                     setState(() => _priceCautionDays = d);
+                                    _syncNotificationSchedule();
                                   }
                                 },
                               );

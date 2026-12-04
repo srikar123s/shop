@@ -172,6 +172,10 @@ class InvoicePdfService {
                           order.customerPhone!.isNotEmpty)
                         pw.Text('Phone: ${order.customerPhone}',
                             style: const pw.TextStyle(fontSize: 10)),
+                      if (order.customerAddress != null &&
+                          order.customerAddress!.isNotEmpty)
+                        pw.Text('Address: ${order.customerAddress}',
+                            style: const pw.TextStyle(fontSize: 10)),
                       if (order.takenBy != null && order.takenBy!.isNotEmpty)
                         pw.Text('Billed by: ${order.takenBy}',
                             style: const pw.TextStyle(fontSize: 10)),
@@ -262,7 +266,7 @@ class InvoicePdfService {
                   crossAxisAlignment: pw.CrossAxisAlignment.start,
                   mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                   children: [
-                    // UPI QR code
+                    // UPI QR code (encodes remaining due when partial payment already made)
                     if (upiId.isNotEmpty && grandTotal > 0)
                       pw.Container(
                         padding: const pw.EdgeInsets.all(6),
@@ -275,7 +279,7 @@ class InvoicePdfService {
                             pw.BarcodeWidget(
                               barcode: pw.Barcode.qrCode(),
                               data:
-                                  'upi://pay?pa=$upiId&pn=${Uri.encodeComponent(shopName)}&am=${grandTotal.toStringAsFixed(2)}&cu=INR&tn=${order.formattedOrderId}',
+                                  'upi://pay?pa=$upiId&pn=${Uri.encodeComponent(shopName)}&am=${((grandTotal - order.paidAmount) > 0.01 ? (grandTotal - order.paidAmount) : grandTotal).toStringAsFixed(2)}&cu=INR&tn=${Uri.encodeComponent(order.formattedOrderId)}',
                               width: 75,
                               height: 75,
                             ),
@@ -311,6 +315,18 @@ class InvoicePdfService {
                             'Rs. ${grandTotal.toStringAsFixed(2)}',
                             isBold: true,
                           ),
+                          if (order.paidAmount > 0.01) ...[
+                            _buildPdfRow(
+                              'Paid Amount:',
+                              'Rs. ${order.paidAmount.toStringAsFixed(2)}',
+                            ),
+                            if ((grandTotal - order.paidAmount) > 0.01)
+                              _buildPdfRow(
+                                'Balance Due:',
+                                'Rs. ${(grandTotal - order.paidAmount).toStringAsFixed(2)}',
+                                isBold: true,
+                              ),
+                          ],
                         ],
                       ),
                     ),
@@ -641,7 +657,7 @@ class InvoicePdfService {
                 pw.BarcodeWidget(
                   barcode: pw.Barcode.qrCode(),
                   data:
-                      'upi://pay?pa=$upiId&pn=${Uri.encodeComponent(shopName)}&am=${grandTotal.toStringAsFixed(2)}&cu=INR&tn=${Uri.encodeComponent(order.formattedOrderId)}',
+                      'upi://pay?pa=$upiId&pn=${Uri.encodeComponent(shopName)}&am=${((grandTotal - order.paidAmount) > 0.01 ? (grandTotal - order.paidAmount) : grandTotal).toStringAsFixed(2)}&cu=INR&tn=${Uri.encodeComponent(order.formattedOrderId)}',
                   width: 65,
                   height: 65,
                 ),
@@ -972,7 +988,11 @@ class InvoicePdfService {
                       crossAxisAlignment: pw.CrossAxisAlignment.center,
                       children: [
                         pw.Text(
-                          totalDue > 0.01 ? 'NET BALANCE DUE' : 'ACCOUNT STATUS',
+                          totalDue > 0.01
+                              ? 'NET BALANCE DUE'
+                              : (totalDue < -0.01
+                                  ? 'ADVANCE CREDIT'
+                                  : 'ACCOUNT STATUS'),
                           style: pw.TextStyle(
                             fontSize: 9,
                             fontWeight: pw.FontWeight.bold,
@@ -981,7 +1001,11 @@ class InvoicePdfService {
                         ),
                         pw.SizedBox(height: 4),
                         pw.Text(
-                          totalDue > 0.01 ? 'Rs. ${totalDue.toStringAsFixed(2)}' : 'ALL SETTLED',
+                          totalDue > 0.01
+                              ? 'Rs. ${totalDue.toStringAsFixed(2)}'
+                              : (totalDue < -0.01
+                                  ? 'Rs. ${(-totalDue).toStringAsFixed(2)}'
+                                  : 'ALL SETTLED'),
                           style: pw.TextStyle(
                             fontSize: 16,
                             fontWeight: pw.FontWeight.bold,
@@ -1021,6 +1045,9 @@ class InvoicePdfService {
                   final date = e['date'] as DateTime? ?? DateTime.now();
                   final dateFormatted = DateFormat('dd/MM/yyyy').format(date);
                   final title = e['title'] as String? ?? '';
+                  final subtitle = (e['subtitle'] as String?)?.trim() ?? '';
+                  final particulars =
+                      subtitle.isNotEmpty ? '$title\n$subtitle' : title;
                   final debit = (e['debit'] as num?)?.toDouble() ?? 0.0;
                   final credit = (e['credit'] as num?)?.toDouble() ?? 0.0;
                   final bal = (e['running_balance'] as num?)?.toDouble() ?? 0.0;
@@ -1031,7 +1058,7 @@ class InvoicePdfService {
                     ),
                     children: [
                       _cellText(dateFormatted, align: pw.TextAlign.center),
-                      _cellText(title),
+                      _cellText(particulars),
                       _cellText(
                         debit > 0 ? debit.toStringAsFixed(2) : '-',
                         align: pw.TextAlign.right,

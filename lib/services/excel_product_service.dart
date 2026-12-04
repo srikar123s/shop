@@ -1,11 +1,24 @@
 import 'dart:io';
 import 'package:csv/csv.dart';
+import 'package:excel/excel.dart' as xl;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shop/models/product.dart';
 import 'package:shop/services/excel_workbook_parser.dart';
 
 class ExcelProductService {
+  /// Parses numeric prices safely even when prefixed with `Rs.`, `INR`, `₹`, or commas.
+  static double parsePriceValue(String raw) {
+    final cleaned = raw
+        .replaceAll(RegExp(r'\b(rs|inr)\b\.?', caseSensitive: false), '')
+        .replaceAll('₹', '')
+        .replaceAll(',', '')
+        .replaceAll(RegExp(r'[^\d.]'), '')
+        .trim();
+    if (cleaned.isEmpty) return 0.0;
+    return double.tryParse(cleaned) ?? 0.0;
+  }
+
   static String normalizeUnit(String raw) {
     final lower = raw.trim().toLowerCase();
     if (lower == 'piece' ||
@@ -233,7 +246,7 @@ class ExcelProductService {
       final unitOptions = unitOptionsSet.toList();
 
       final basePrice = (basePriceIdx != -1 && row.length > basePriceIdx)
-          ? double.tryParse(row[basePriceIdx].replaceAll(RegExp(r'[^\d.]'), '').trim()) ?? 0.0
+          ? parsePriceValue(row[basePriceIdx])
           : 0.0;
 
       // Extract row's individual step choices
@@ -488,6 +501,79 @@ class ExcelProductService {
     await Share.shareXFiles(
       [XFile(csvPath)],
       text: 'Sample Product Catalog Excel/CSV Template for Shop App',
+    );
+  }
+
+  /// Exports all active/inactive catalog [products] and variant rates into `.xlsx`.
+  static Future<void> exportCatalogToExcel(List<Product> products) async {
+    final excel = xl.Excel.createExcel();
+    final sheet = excel['Products Catalog'];
+    excel.delete('Sheet1');
+
+    sheet.appendRow([
+      xl.TextCellValue('Product Name'),
+      xl.TextCellValue('Category'),
+      xl.TextCellValue('Unit'),
+      xl.TextCellValue('Unit Conversion'),
+      xl.TextCellValue('Base Price'),
+      xl.TextCellValue('Brand'),
+      xl.TextCellValue('Size'),
+      xl.TextCellValue('Colour'),
+      xl.TextCellValue('Type'),
+      xl.TextCellValue('Weight'),
+      xl.TextCellValue('Variant Prices'),
+      xl.TextCellValue('Status'),
+    ]);
+
+    for (final p in products) {
+      final cfg = p.configuration;
+      final unit = cfg.defaultUnit ??
+          (cfg.unitOptions.isNotEmpty ? cfg.unitOptions.first : 'Piece');
+      final conversionsStr = cfg.unitConversions.entries
+          .where((e) => e.value > 0 && e.key != unit)
+          .map((e) => '1 ${e.key} = ${e.value % 1 == 0 ? e.value.toInt() : e.value} $unit')
+          .join('; ');
+
+      String stepVals(String key) {
+        final match = cfg.steps.cast<ProductStep?>().firstWhere(
+              (s) => s?.key.toLowerCase() == key,
+              orElse: () => null,
+            );
+        return match?.values.join(', ') ?? '';
+      }
+
+      final varPricesStr = cfg.variantPrices.entries
+          .where((e) => e.value > 0)
+          .map((e) =>
+              '${e.key} = ${e.value % 1 == 0 ? e.value.toInt() : e.value.toStringAsFixed(2)}')
+          .join('; ');
+
+      sheet.appendRow([
+        xl.TextCellValue(p.name),
+        xl.TextCellValue(p.category),
+        xl.TextCellValue(unit),
+        xl.TextCellValue(conversionsStr),
+        xl.DoubleCellValue(cfg.basePrice),
+        xl.TextCellValue(stepVals('brand')),
+        xl.TextCellValue(stepVals('size')),
+        xl.TextCellValue(stepVals('colour').isNotEmpty ? stepVals('colour') : stepVals('color')),
+        xl.TextCellValue(stepVals('type')),
+        xl.TextCellValue(stepVals('weight')),
+        xl.TextCellValue(varPricesStr),
+        xl.TextCellValue(p.isActive ? 'Active' : 'Inactive'),
+      ]);
+    }
+
+    final bytes = excel.save();
+    if (bytes == null) return;
+    final dir = await getTemporaryDirectory();
+    final path =
+        '${dir.path}/shop_catalog_${DateTime.now().millisecondsSinceEpoch}.xlsx';
+    final file = File(path);
+    await file.writeAsBytes(bytes, flush: true);
+    await Share.shareXFiles(
+      [XFile(path)],
+      text: 'Product Catalog Export (${products.length} items)',
     );
   }
 }

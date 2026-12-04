@@ -288,6 +288,14 @@ class _DeliveryPartnerPassbookScreenState
             }
             final enteredTotalBoxes =
                 int.tryParse(totalBoxesCtrl.text.trim()) ?? tierBoxSum;
+            if (manualTotalEdited &&
+                enteredTotalBoxes > 0 &&
+                tierBoxSum == 0 &&
+                rateRows.length == 1) {
+              final singleRate =
+                  double.tryParse(rateRows.first.rateCtrl.text.trim()) ?? 0.0;
+              totalEarned = enteredTotalBoxes * singleRate;
+            }
 
             final settlement = DeliverySettlement.calculate(
               totalEarned: totalEarned,
@@ -367,8 +375,14 @@ class _DeliveryPartnerPassbookScreenState
                         child: TextField(
                           controller: totalBoxesCtrl,
                           keyboardType: TextInputType.number,
-                          onChanged: (_) =>
-                              setSheetState(() => manualTotalEdited = true),
+                          onChanged: (val) => setSheetState(() {
+                            manualTotalEdited = true;
+                            if (rateRows.length == 1 &&
+                                val.trim().isNotEmpty &&
+                                rateRows.first.boxesCtrl.text.trim().isEmpty) {
+                              // Keep UI clear while letting single-row rate auto-apply
+                            }
+                          }),
                           decoration: InputDecoration(
                             labelText: 'Total No. of Boxes',
                             hintText: 'e.g. 15',
@@ -547,7 +561,7 @@ class _DeliveryPartnerPassbookScreenState
                       onPressed: totalEarned <= 0
                           ? null
                           : () async {
-                              final tiers = rateRows
+                              var tiers = rateRows
                                   .map((r) => BoxRateTier(
                                         boxes:
                                             int.tryParse(r.boxesCtrl.text) ?? 0,
@@ -556,6 +570,21 @@ class _DeliveryPartnerPassbookScreenState
                                       ))
                                   .where((t) => t.boxes > 0 && t.rate > 0)
                                   .toList();
+                              if (tiers.isEmpty &&
+                                  enteredTotalBoxes > 0 &&
+                                  rateRows.length == 1) {
+                                final singleRate = double.tryParse(
+                                        rateRows.first.rateCtrl.text.trim()) ??
+                                    0.0;
+                                if (singleRate > 0) {
+                                  tiers = [
+                                    BoxRateTier(
+                                      boxes: enteredTotalBoxes,
+                                      rate: singleRate,
+                                    ),
+                                  ];
+                                }
+                              }
 
                               final tx = DeliveryTransaction(
                                 partnerId: widget.partnerId,
@@ -1152,7 +1181,11 @@ class _SettlementSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasAdvance = partner.advanceBalance > 0;
-    final cutAmt = double.tryParse(cutCtrl.text.trim()) ?? 0.0;
+    final rawCutAmt = double.tryParse(cutCtrl.text.trim()) ?? 0.0;
+    final maxAllowedCut = totalEarned < partner.advanceBalance
+        ? totalEarned
+        : partner.advanceBalance;
+    final cutAmt = rawCutAmt.clamp(0.0, maxAllowedCut);
     final restToPay = (totalEarned - cutAmt).clamp(0.0, totalEarned);
 
     return Container(

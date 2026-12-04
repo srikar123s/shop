@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:shop/l10n/app_localizations.dart';
+import 'package:shop/models/customer.dart';
 import 'package:shop/models/order.dart';
 import 'package:shop/repositories/customer_repository.dart';
 import 'package:shop/repositories/order_repository.dart';
@@ -9,6 +10,7 @@ import 'package:shop/screens/customer_screen.dart';
 import 'package:shop/screens/delivery_partners_screen.dart';
 import 'package:shop/screens/history_screen.dart';
 import 'package:shop/screens/order_details_screen.dart';
+import 'package:shop/screens/product_selection_screen.dart';
 import 'package:shop/screens/shop_settings_screen.dart';
 import 'package:shop/database/database_helper.dart';
 import 'package:shop/models/top_product_stat.dart';
@@ -25,8 +27,10 @@ import 'package:shop/screens/simple_product_admin_screen.dart';
 import 'package:shop/screens/storage_management_screen.dart';
 import 'package:shop/services/app_notification_service.dart';
 import 'package:shop/services/backup_service.dart';
+import 'package:shop/services/draft_order_service.dart';
 import 'package:shop/services/shop_customization_service.dart';
 import 'package:shop/services/shop_sync_service.dart';
+import 'package:shop/services/top_notification_service.dart';
 import 'package:shop/services/storage_monitor_service.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -51,7 +55,7 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   bool _isTopSellingExpanded = false;
   bool _priceCautionBannerDismissed = false;
@@ -61,6 +65,8 @@ class _HomeScreenState extends State<HomeScreen> {
   late Future<List<OrderSummary>> _recentOrdersFuture;
   late Future<({bool enabled, int days, int count})> _priceCautionFuture;
   late Future<List<TopProductStat>> _topSellingFuture;
+  late Future<List<DraftOrder>> _savedDraftsFuture;
+  late Future<int> _pendingOutboxFuture;
 
   void _refreshData() {
     _pendingStatsFuture = widget.orderRepository.getPendingAndProcurementStats();
@@ -68,6 +74,8 @@ class _HomeScreenState extends State<HomeScreen> {
     _recentOrdersFuture = widget.orderRepository.searchOrderSummaries('', limit: 25);
     _priceCautionFuture = _fetchPriceCaution();
     _topSellingFuture = DatabaseHelper.instance.getTopSellingProducts(limit: 5);
+    _savedDraftsFuture = DraftOrderService().getAllSavedDrafts();
+    _pendingOutboxFuture = ShopSyncService.instance.getPendingOutboxCount();
   }
 
   Future<({bool enabled, int days, int count})> _fetchPriceCaution() async {
@@ -84,6 +92,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refreshData();
     ShopSyncService.instance.addListener(_onSyncUpdate);
     ShopCustomizationService.instance.addListener(_onSyncUpdate);
@@ -100,9 +109,48 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     ShopSyncService.instance.removeListener(_onSyncUpdate);
     ShopCustomizationService.instance.removeListener(_onSyncUpdate);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      ShopSyncService.instance.flushSyncOutbox().then((synced) {
+        if (synced > 0 && mounted) {
+          setState(_refreshData);
+        }
+      });
+    }
+  }
+
+  Future<void> _openQuickWalkIn() async {
+    final candidates = await widget.customerRepository
+        .searchCustomers('Walk-in Customer', limit: 10);
+    var walkIn = candidates.cast<Customer?>().firstWhere(
+          (c) => c?.name.trim().toLowerCase() == 'walk-in customer',
+          orElse: () => null,
+        );
+    walkIn ??= await widget.customerRepository.createCustomer(
+      name: 'Walk-in Customer',
+      phone: 'Counter Sale',
+    );
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => ProductSelectionScreen(
+          customer: walkIn!,
+          productRepository: widget.productRepository,
+          orderRepository: widget.orderRepository,
+        ),
+      ),
+    );
+    if (mounted) {
+      setState(_refreshData);
+    }
   }
 
   void _onSyncUpdate() {
@@ -217,24 +265,55 @@ class _HomeScreenState extends State<HomeScreen> {
                   _refreshData();
                 });
               },
-              icon: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  const Icon(Icons.cloud_sync_outlined),
-                  if (ShopSyncService.instance.isConnected)
-                    Positioned(
-                      right: -1,
-                      top: -1,
-                      child: Container(
-                        width: 8,
-                        height: 8,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFF10B981),
-                          shape: BoxShape.circle,
+              icon: FutureBuilder<int>(
+                future: _pendingOutboxFuture,
+                builder: (context, snap) {
+                  final outboxCount = snap.data ?? 0;
+                  final syncStatus = ShopSyncService.instance.status;
+                  Color? dotColor;
+                  if (outboxCount > 0 ||
+                      syncStatus == SyncStatus.offline ||
+                      syncStatus == SyncStatus.pendingApproval) {
+                    dotColor = const Color(0xFFF59E0B);
+                  } else if (syncStatus == SyncStatus.error) {
+                    dotColor = Colors.red;
+                  } else if (ShopSyncService.instance.isConnected) {
+                    dotColor = const Color(0xFF10B981);
+                  }
+                  return Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      const Icon(Icons.cloud_sync_outlined),
+                      if (dotColor != null)
+                        Positioned(
+                          right: outboxCount > 0 ? -4 : -1,
+                          top: outboxCount > 0 ? -4 : -1,
+                          child: Container(
+                            padding: outboxCount > 0
+                                ? const EdgeInsets.symmetric(
+                                    horizontal: 4, vertical: 1)
+                                : EdgeInsets.zero,
+                            width: outboxCount > 0 ? null : 8,
+                            height: outboxCount > 0 ? null : 8,
+                            decoration: BoxDecoration(
+                              color: dotColor,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: outboxCount > 0
+                                ? Text(
+                                    outboxCount > 9 ? '9+' : '$outboxCount',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  )
+                                : null,
+                          ),
                         ),
-                      ),
-                    ),
-                ],
+                    ],
+                  );
+                },
               ),
 
             ),
@@ -269,6 +348,66 @@ class _HomeScreenState extends State<HomeScreen> {
             children: <Widget>[
               // Persistent Cloud Storage Warning Banner (>= 75% / >= 90%)
               _buildStorageWarningBanner(),
+
+              // Offline / Queued Sync Outbox Indicator
+              if (ShopSyncService.instance.hasShop)
+                FutureBuilder<int>(
+                  future: _pendingOutboxFuture,
+                  builder: (context, snap) {
+                    final count = snap.data ?? 0;
+                    if (count <= 0) return const SizedBox.shrink();
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEF3C7),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFF59E0B)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.cloud_upload_outlined,
+                              color: Color(0xFFB45309), size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '$count change${count == 1 ? '' : 's'} queued offline waiting to sync.',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF92400E),
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              foregroundColor: const Color(0xFFB45309),
+                            ),
+                            onPressed: () async {
+                              final synced = await ShopSyncService.instance
+                                  .flushSyncOutbox(forceImmediate: true);
+                              if (!context.mounted) return;
+                              setState(_refreshData);
+                              TopNotificationService.showTopNotification(
+                                context: context,
+                                message: synced > 0
+                                    ? 'Synced $synced queued change(s)!'
+                                    : 'Still unable to reach cloud. Check internet connection.',
+                                isError: synced == 0,
+                              );
+                            },
+                            child: const Text(
+                              'Retry',
+                              style: TextStyle(fontWeight: FontWeight.w900),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
 
               // In-App Price Caution Notification Banner
               _buildPriceCautionBanner(),
@@ -616,28 +755,35 @@ class _HomeScreenState extends State<HomeScreen> {
                                     size: 26,
                                   ),
                                 ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 10, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.25),
-                                    borderRadius: BorderRadius.circular(20),
-                                  ),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        'Instant Checkout',
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 11,
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(20),
+                                  onTap: _openQuickWalkIn,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 5),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(alpha: 0.25),
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(Icons.flash_on_rounded,
+                                            size: 12, color: Colors.white),
+                                        SizedBox(width: 3),
+                                        Text(
+                                          '1-Tap Walk-in',
+                                          style: TextStyle(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 11,
+                                          ),
                                         ),
-                                      ),
-                                      SizedBox(width: 4),
-                                      Icon(Icons.arrow_forward_ios,
-                                          size: 10, color: Colors.white),
-                                    ],
+                                        SizedBox(width: 4),
+                                        Icon(Icons.arrow_forward_ios,
+                                            size: 10, color: Colors.white),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ],
@@ -1082,6 +1228,79 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
 
               const SizedBox(height: 12),
+
+              FutureBuilder<List<DraftOrder>>(
+                future: _savedDraftsFuture,
+                builder: (context, snapshot) {
+                  final drafts = snapshot.data ?? const <DraftOrder>[];
+                  if (drafts.isEmpty) return const SizedBox.shrink();
+                  return Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFFBEB),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFFCD34D)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.edit_note_rounded,
+                                color: Color(0xFFB45309), size: 18),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Saved Draft Orders (${drafts.length})',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF92400E),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: drafts.map((draft) {
+                            return ActionChip(
+                              avatar: const Icon(Icons.play_arrow_rounded,
+                                  size: 16, color: Color(0xFFB45309)),
+                              backgroundColor: Colors.white,
+                              side: const BorderSide(color: Color(0xFFF59E0B)),
+                              label: Text(
+                                '${draft.customer.name} (${draft.items.length})',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF78350F),
+                                ),
+                              ),
+                              onPressed: () async {
+                                await Navigator.push(
+                                  context,
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => ProductSelectionScreen(
+                                      customer: draft.customer,
+                                      productRepository:
+                                          widget.productRepository,
+                                      orderRepository: widget.orderRepository,
+                                    ),
+                                  ),
+                                );
+                                if (mounted) setState(_refreshData);
+                              },
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
 
               // Business Reports & Analytics Quick Access Row (hidden when bill totals restricted)
               if (ShopSyncService.instance.canViewBillTotals)

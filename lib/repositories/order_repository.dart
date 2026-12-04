@@ -274,24 +274,79 @@ class OrderRepository {
         _databaseHelper.checkAndEmitCreditLimitAlertForOrder(orderId).catchError((_) {}));
   }
 
+  Future<({int count, double total})> getMonthOrderStats(int year, int month) async {
+    final db = await _databaseHelper.database;
+    final monthStart = DateTime(year, month, 1).toIso8601String();
+    final nextMonthStart = (month == 12
+            ? DateTime(year + 1, 1, 1)
+            : DateTime(year, month + 1, 1))
+        .toIso8601String();
+    final rows = await db.rawQuery('''
+      SELECT COUNT(id) as cnt, COALESCE(SUM(estimate_total), 0.0) as total
+      FROM orders
+      WHERE deleted_at IS NULL
+        AND COALESCE(notes, '') NOT LIKE '%khata_debit%'
+        AND created_at >= ?
+        AND created_at < ?
+    ''', [monthStart, nextMonthStart]);
+    if (rows.isEmpty) return (count: 0, total: 0.0);
+    return (
+      count: (rows.first['cnt'] as num?)?.toInt() ?? 0,
+      total: (rows.first['total'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+
   Future<List<OrderSummary>> searchOrderSummaries(
     String query, {
     int? limit,
     int? offset,
+    List<String>? statusesLower,
+    DateTime? startDate,
+    DateTime? endDate,
   }) async {
     final db = await _databaseHelper.database;
     final normalized = query.trim();
+    final cleanDigits = normalized.replaceAll(RegExp(r'[^0-9+]'), '').trim();
     final limitSql = limit != null ? 'LIMIT $limit' : '';
     final offsetSql = (limit != null && offset != null) ? 'OFFSET $offset' : '';
+
+    final whereParts = <String>['o.deleted_at IS NULL'];
+    final args = <Object?>[];
+
+    if (normalized.isNotEmpty) {
+      final phoneSearchClause = cleanDigits.isNotEmpty
+          ? " OR REPLACE(REPLACE(REPLACE(COALESCE(o.customer_phone, ''), ' ', ''), '-', ''), '+', '') LIKE ?"
+          : '';
+      whereParts.add(
+        '(o.customer_name_snapshot LIKE ? OR COALESCE(o.customer_phone, \'\') LIKE ? OR CAST(COALESCE(o.order_number, o.id) AS TEXT) LIKE ?$phoneSearchClause)',
+      );
+      args.addAll(['%$normalized%', '%$normalized%', '%$normalized%']);
+      if (cleanDigits.isNotEmpty) {
+        args.add('%${cleanDigits.replaceAll('+', '')}%');
+      }
+    }
+    if (statusesLower != null && statusesLower.isNotEmpty) {
+      final placeholders = List.filled(statusesLower.length, '?').join(',');
+      whereParts.add('LOWER(o.status) IN ($placeholders)');
+      args.addAll(statusesLower);
+    }
+    if (startDate != null) {
+      whereParts.add('o.created_at >= ?');
+      args.add(startDate.toIso8601String());
+    }
+    if (endDate != null) {
+      whereParts.add('o.created_at < ?');
+      args.add(endDate.toIso8601String());
+    }
+
     final orderRows = await db.rawQuery('''
       SELECT o.*, c.address as customer_address
       FROM orders o
       LEFT JOIN customers c ON o.customer_id = c.id
-      WHERE o.deleted_at IS NULL
-      ${normalized.isEmpty ? '' : 'AND (o.customer_name_snapshot LIKE ? OR CAST(COALESCE(o.order_number, o.id) AS TEXT) LIKE ?)'}
+      WHERE ${whereParts.join(' AND ')}
       ORDER BY o.created_at DESC
       $limitSql $offsetSql
-    ''', normalized.isEmpty ? null : ['%$normalized%', '%$normalized%']);
+    ''', args.isEmpty ? null : args);
 
     return _buildOrderSummariesFromRows(db, orderRows);
   }
@@ -1382,6 +1437,23 @@ class OrderRepository {
     });
     unawaited(ShopSyncService.instance.syncOrder(orderId).catchError((e) {
       debugPrint('Error syncing order in markItemAsProcured: $e');
+    }));
+  }
+
+  /// Restores a mistakenly marked procurement item back to `toProcure` (Undo).
+  Future<void> undoMarkItemAsProcured({
+    required int itemId,
+    required int orderId,
+  }) async {
+    final db = await _databaseHelper.database;
+    await db.update(
+      'order_items',
+      {'procurement_status': ProcurementStatus.toProcure.name},
+      where: 'id = ?',
+      whereArgs: [itemId],
+    );
+    unawaited(ShopSyncService.instance.syncOrder(orderId).catchError((e) {
+      debugPrint('Error syncing order in undoMarkItemAsProcured: $e');
     }));
   }
 

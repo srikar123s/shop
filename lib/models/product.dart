@@ -27,6 +27,19 @@ class Product {
   final DateTime? updatedAt;
   final DateTime? deletedAt;
 
+  /// Returns `true` when this product's catalog rate was updated after the
+  /// customer's [lastOrderDate] and the current [catalogMaxPrice] exceeds their
+  /// [lastUnitPrice].
+  bool isCatalogRateRaisedSince({
+    required DateTime? lastOrderDate,
+    required double catalogMaxPrice,
+    required double lastUnitPrice,
+  }) {
+    if (lastOrderDate == null || priceUpdatedAt == null) return false;
+    return priceUpdatedAt!.isAfter(lastOrderDate) &&
+        catalogMaxPrice > lastUnitPrice + 0.01;
+  }
+
   Product copyWith({
     int? id,
     String? cloudId,

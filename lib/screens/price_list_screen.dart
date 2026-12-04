@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shop/l10n/app_localizations.dart';
 import 'package:shop/models/product.dart';
 import 'package:shop/repositories/product_repository.dart';
 import 'package:shop/services/invoice_pdf_service.dart';
@@ -68,15 +69,19 @@ class _PriceListScreenState extends State<PriceListScreen> {
 
   void _filter() {
     final query = _searchController.text.trim().toLowerCase();
+    final reverseTerms = AppLocalizations.reverseCatalogSearchTerms(query);
     setState(() {
       _filteredProducts = _allProducts.where((p) {
         final matchesCat =
             _selectedCategory == 'All' || p.category == _selectedCategory;
         final matchesChanged = !_onlyChanged ||
             (p.id != null && _recentlyChangedProductIds.contains(p.id));
+        final pName = p.name.toLowerCase();
+        final pCat = p.category.toLowerCase();
         final matchesQuery = query.isEmpty ||
-            p.name.toLowerCase().contains(query) ||
-            p.category.toLowerCase().contains(query);
+            pName.contains(query) ||
+            pCat.contains(query) ||
+            reverseTerms.any((t) => pName.contains(t) || pCat.contains(t));
         return matchesCat && matchesChanged && matchesQuery;
       }).toList();
     });

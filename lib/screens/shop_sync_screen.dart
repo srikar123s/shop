@@ -138,6 +138,7 @@ class _ShopSyncScreenState extends State<ShopSyncScreen> {
   Future<void> _handleManualSync() async {
     setState(() => _isLoading = true);
     try {
+      await _syncService.flushSyncOutbox(forceImmediate: true);
       await _syncService.uploadLocalDataToCloud();
       await _syncService.downloadCloudDataToLocal();
       if (mounted) {

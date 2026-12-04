@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shop/database/database_helper.dart';
 import 'package:shop/l10n/app_localizations.dart';
 import 'package:shop/services/archive_service.dart';
@@ -23,6 +24,7 @@ class _StorageManagementScreenState extends State<StorageManagementScreen> {
 
   List<StorageArchiveRecord> _archives = [];
   List<StorageAuditLog> _auditLogs = [];
+  DateTime? _lastBackupAt;
   bool _loadingLocal = true;
   bool _busyAction = false;
 
@@ -52,11 +54,17 @@ class _StorageManagementScreenState extends State<StorageManagementScreen> {
     final results = await Future.wait([
       _archiveService.listArchives(),
       _archiveService.listAuditLogs(),
+      SharedPreferences.getInstance(),
     ]);
+    final prefs = results[2] as SharedPreferences;
+    final rawLastBackup = prefs.getString('last_backup_at');
+    final parsedLastBackup =
+        rawLastBackup != null ? DateTime.tryParse(rawLastBackup) : null;
     if (!mounted) return;
     setState(() {
       _archives = results[0] as List<StorageArchiveRecord>;
       _auditLogs = results[1] as List<StorageAuditLog>;
+      _lastBackupAt = parsedLastBackup;
       _loadingLocal = false;
     });
   }
@@ -129,7 +137,12 @@ class _StorageManagementScreenState extends State<StorageManagementScreen> {
     try {
       final path = await BackupService(DatabaseHelper.instance)
           .createBackup(shareImmediately: true);
+      final prefs = await SharedPreferences.getInstance();
+      final rawLast = prefs.getString('last_backup_at');
       if (!mounted) return;
+      setState(() {
+        _lastBackupAt = rawLast != null ? DateTime.tryParse(rawLast) : DateTime.now();
+      });
       TopNotificationService.showTopNotification(
         context: context,
         message: 'Backup created: $path',
@@ -139,6 +152,54 @@ class _StorageManagementScreenState extends State<StorageManagementScreen> {
       TopNotificationService.showTopNotification(
         context: context,
         message: 'Backup failed: $e',
+        isError: true,
+      );
+    } finally {
+      if (mounted) setState(() => _busyAction = false);
+    }
+  }
+
+  Future<void> _restoreBackup() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Restore Database Backup?'),
+        content: const Text(
+          'Restoring a .db backup replaces ALL current local orders, customers, khata, and products on this device with the backup file. Create a fresh backup first if needed.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Select .db & Restore'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+
+    setState(() => _busyAction = true);
+    try {
+      final restored =
+          await BackupService(DatabaseHelper.instance).restoreBackup();
+      if (!mounted) return;
+      if (restored) {
+        await _refreshAll();
+        if (!mounted) return;
+        TopNotificationService.showTopNotification(
+          context: context,
+          message: 'Backup restored successfully.',
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      TopNotificationService.showTopNotification(
+        context: context,
+        message: 'Restore failed: $e',
         isError: true,
       );
     } finally {
@@ -803,12 +864,29 @@ class _StorageManagementScreenState extends State<StorageManagementScreen> {
                             s.t('downloadBackup'),
                             style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
-                          subtitle: const Text(
-                            'Export full local database backup (.db)',
-                            style: TextStyle(fontSize: 12),
+                          subtitle: Text(
+                            _lastBackupAt != null
+                                ? 'Last backup: ${_dtFmt.format(_lastBackupAt!.toLocal())}'
+                                : 'No local backup exported yet (.db)',
+                            style: const TextStyle(fontSize: 12),
                           ),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: _busyAction ? null : _downloadBackup,
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: Icon(Icons.restore_page_outlined,
+                              color: Colors.deepOrange.shade700),
+                          title: const Text(
+                            'Restore Backup (.db)',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: const Text(
+                            'Replace local database from a previously exported .db file',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: _busyAction ? null : _restoreBackup,
                         ),
                       ],
                     ),

@@ -556,7 +556,16 @@ extension _LifetimeReportTabs on _LifetimeReportScreenState {
                         children: [
                           Row(
                             children: [
-                              Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                              Expanded(
+                                child: Text(
+                                  name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13.5),
+                                ),
+                              ),
                               const SizedBox(width: 6),
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
@@ -566,7 +575,13 @@ extension _LifetimeReportTabs on _LifetimeReportScreenState {
                             ],
                           ),
                           const SizedBox(height: 2),
-                          Text('$phone • $loc', style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+                          Text(
+                            '$phone • $loc',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 11, color: Colors.grey.shade600),
+                          ),
                           const SizedBox(height: 2),
                           Text('Past purchases: ${currency.format(pastBought)}', style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Color(0xFF0F766E))),
                         ],
@@ -625,7 +640,16 @@ extension _LifetimeReportTabs on _LifetimeReportScreenState {
                         children: [
                           Row(
                             children: [
-                              Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                              Expanded(
+                                child: Text(
+                                  name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13.5),
+                                ),
+                              ),
                               if (days > 0) ...[
                                 const SizedBox(width: 6),
                                 Container(
@@ -637,7 +661,13 @@ extension _LifetimeReportTabs on _LifetimeReportScreenState {
                             ],
                           ),
                           const SizedBox(height: 2),
-                          Text('$phone • $loc', style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+                          Text(
+                            '$phone • $loc',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 11, color: Colors.grey.shade600),
+                          ),
                           const SizedBox(height: 2),
                           Text('Due: ${currency.format(due)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: Colors.red)),
                         ],
@@ -740,7 +770,16 @@ extension _LifetimeReportTabs on _LifetimeReportScreenState {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('$name ($count items)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                        Expanded(
+                          child: Text(
+                            '$name ($count items)',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 13),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
                         Text(currency.format(s), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: Color(0xFF0F766E))),
                       ],
                     ),
@@ -1025,7 +1064,7 @@ extension _LifetimeReportTabs on _LifetimeReportScreenState {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    '${filtered.length} Collections Found',
+                    '${filtered.length} Collections Found${rawList.length >= 100 ? ' (latest 100)' : ''}',
                     style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.grey.shade700),
                   ),
                   Text(

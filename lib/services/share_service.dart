@@ -133,7 +133,7 @@ class ShareService {
         title: title,
         orderId: billLabel,
         customerName: order.customerNameSnapshot,
-        phone: '',
+        phone: order.customerPhone ?? '',
         dateStr: DateFormat('dd MMM yyyy, hh:mm a').format(order.createdAt),
         items: itemsData,
         grandTotal: finalTotal,
@@ -198,7 +198,7 @@ class ShareService {
       title: title,
       orderId: billLabel,
       customerName: order.customerNameSnapshot,
-      phone: '',
+      phone: order.customerPhone ?? '',
       dateStr: DateFormat('dd MMM yyyy, hh:mm a').format(order.createdAt),
       items: itemsData,
       grandTotal: finalTotal,
@@ -585,7 +585,8 @@ class ShareService {
       final cutoff = DateTime.now().subtract(const Duration(hours: 24));
       await for (final entity in tempDir.list()) {
         if (entity is File &&
-            entity.path.contains('estimate_') &&
+            (entity.path.contains('estimate_') ||
+                entity.path.contains('rate_update_')) &&
             entity.path.toLowerCase().endsWith('.png')) {
           final stat = await entity.stat();
           if (stat.modified.isBefore(cutoff)) {

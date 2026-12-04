@@ -52,6 +52,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   final ScrollController _scrollController = ScrollController();
   double _customerAdvanceBalance = 0.0;
   Timer? _autoSaveTimer;
+  bool _hasPendingFulfillmentSave = false;
+  bool _isPopping = false;
   CustomerRateHistory _customerRateHistory = CustomerRateHistory.empty;
   final Map<int, Product> _productsById = <int, Product>{};
   final Map<String, Product> _productsByName = <String, Product>{};
@@ -62,6 +64,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     if (st == OrderStatus.completed || st == OrderStatus.closed) return;
     final orderId = _details!.order.id!;
     final items = List<OrderItemEntity>.from(_details!.items);
+    _hasPendingFulfillmentSave = true;
     _autoSaveTimer?.cancel();
     _autoSaveTimer = Timer(const Duration(milliseconds: 300), () async {
       try {
@@ -69,6 +72,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           orderId: orderId,
           items: items,
         );
+        _hasPendingFulfillmentSave = false;
       } catch (e) {
         debugPrint('Error auto-saving fulfillment: $e');
       }
@@ -76,15 +80,21 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   }
 
   Future<void> _flushFulfillmentSave() async {
+    final wasPending = _hasPendingFulfillmentSave || (_autoSaveTimer?.isActive ?? false);
     _autoSaveTimer?.cancel();
     if (_details == null) return;
     final st = _details!.order.status;
-    if (st == OrderStatus.completed || st == OrderStatus.closed) return;
+    if (st == OrderStatus.completed || st == OrderStatus.closed) {
+      _hasPendingFulfillmentSave = false;
+      return;
+    }
+    if (!wasPending) return;
     try {
       await widget.orderRepository.updateOrderFulfillment(
         orderId: _details!.order.id!,
         items: _details!.items,
       );
+      _hasPendingFulfillmentSave = false;
     } catch (e) {
       debugPrint('Error flushing fulfillment: $e');
     }
@@ -314,7 +324,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   }
 
   Future<void> _closeOrder() async {
-    _autoSaveTimer?.cancel();
+    await _flushFulfillmentSave();
     if (_details == null || !mounted) return;
     if (!ShopSyncService.instance.canCloseOrders) return;
     if (!_ensureAllItemsPriced(actionName: 'close order')) return;
@@ -716,8 +726,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     );
   }
 
-  void _showUpiQrDialog() {
-    if (_details == null) return;
+  Future<void> _showUpiQrDialog() async {
+    if (_hasPendingFulfillmentSave || (_autoSaveTimer?.isActive ?? false)) {
+      await _flushFulfillmentSave();
+      await _load(silent: true);
+    }
+    if (!mounted || _details == null) return;
     final order = _details!.order;
     final shopService = ShopCustomizationService.instance;
     final upiId = shopService.upiId.trim();
@@ -744,7 +758,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final upiUri =
         'upi://pay?pa=$upiId&pn=${Uri.encodeComponent(shopName)}&am=${amountToPay.toStringAsFixed(2)}&cu=INR&tn=${Uri.encodeComponent("Bill ${order.formattedOrderId}")}';
 
-    showDialog<void>(
+    await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -814,19 +828,33 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   }
 
   Future<void> _showRecordPaymentDialog() async {
-    if (_details == null) return;
+    if (_hasPendingFulfillmentSave || (_autoSaveTimer?.isActive ?? false)) {
+      await _flushFulfillmentSave();
+      await _load(silent: true);
+    }
+    if (!mounted || _details == null) return;
     final order = _details!.order;
     final total = order.estimateTotal;
     final currentPaid = order.paidAmount;
     final due = order.dueAmount;
+    final isClosed = order.status == OrderStatus.completed ||
+        order.status == OrderStatus.closed;
+    final adjustableAdvance =
+        isClosed && _customerAdvanceBalance > 0.01 && due > 0.01
+            ? math.min(due, _customerAdvanceBalance)
+            : 0.0;
+    final effectiveNetDue = (due - adjustableAdvance).clamp(0.0, due);
     final isRetail = ShopCustomizationService.instance.isPureOfflineMode ||
         const bool.fromEnvironment('STANDALONE_LOCAL');
     final availableModes =
         isRetail ? ['Cash', 'UPI'] : ['Cash', 'UPI', 'Khata / Credit'];
 
+    final initialPrefill = adjustableAdvance > 0 ? effectiveNetDue : due;
     final amountController = TextEditingController(
-      text: due > 0
-          ? (due % 1 == 0 ? due.toInt().toString() : due.toStringAsFixed(2))
+      text: initialPrefill > 0
+          ? (initialPrefill % 1 == 0
+              ? initialPrefill.toInt().toString()
+              : initialPrefill.toStringAsFixed(2))
           : '',
     );
     String selectedMode = order.paymentMode.isNotEmpty && availableModes.contains(order.paymentMode)
@@ -845,14 +873,20 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               const Icon(Icons.account_balance_wallet_outlined,
                   color: Color(0xFF0F766E)),
               const SizedBox(width: 8),
-              Text(isRetail ? 'Record Payment' : 'Record Payment / Khata',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+              Expanded(
+                child: Text(
+                  isRetail ? 'Record Payment' : 'Record Payment / Khata',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 18),
+                ),
+              ),
             ],
           ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -864,10 +898,102 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           fontWeight: FontWeight.bold)),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
+              if (adjustableAdvance > 0.01) ...[
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF0FDFA),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFF99F6E4)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Customer Advance Available: ₹${_customerAdvanceBalance.toStringAsFixed(2)}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0F766E),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            foregroundColor: const Color(0xFF0F766E),
+                            side: const BorderSide(color: Color(0xFF0F766E)),
+                          ),
+                          icon: const Icon(Icons.account_balance_wallet, size: 15),
+                          label: Text(
+                            'Adjust ₹${adjustableAdvance.toStringAsFixed(2)} from Advance',
+                            style: const TextStyle(
+                                fontSize: 12, fontWeight: FontWeight.bold),
+                          ),
+                          onPressed: () async {
+                            await DatabaseHelper.instance
+                                .applyCustomerAdvanceToOrder(
+                              orderId: order.id!,
+                              advanceAmount: adjustableAdvance,
+                            );
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            await _load();
+                            if (mounted) {
+                              TopNotificationService.showTopNotification(
+                                context: context,
+                                message:
+                                    'Adjusted ₹${adjustableAdvance.toStringAsFixed(2)} from customer advance!',
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const Text('Amount Paid Now:',
                   style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
               const SizedBox(height: 6),
+              if (due > 0.01) ...[
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    ActionChip(
+                      label: Text(
+                        'Full ₹${due % 1 == 0 ? due.toInt() : due.toStringAsFixed(2)}',
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        amountController.text = due % 1 == 0
+                            ? due.toInt().toString()
+                            : due.toStringAsFixed(2);
+                        setDialogState(() {});
+                      },
+                    ),
+                    if (due >= 20)
+                      ActionChip(
+                        label: Text(
+                          '50% ₹${(due / 2).round()}',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () {
+                          amountController.text = (due / 2).round().toString();
+                          setDialogState(() {});
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+              ],
               TextField(
                 controller: amountController,
                 keyboardType:
@@ -937,7 +1063,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   );
                 }).toList(),
               ),
-            ],
+              ],
+            ),
           ),
           actions: [
             TextButton(
@@ -1600,9 +1727,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final overallProgress = totalItemsCount > 0 ? (fullyGivenItems / totalItemsCount) : 0.0;
 
     return PopScope(
-      canPop: true,
-      onPopInvokedWithResult: (didPop, _) async {
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop || _isPopping) return;
+        _isPopping = true;
         await _flushFulfillmentSave();
+        if (context.mounted) {
+          Navigator.pop(context, result);
+        }
       },
       child: Scaffold(
       appBar: AppBar(
@@ -1686,24 +1818,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             IconButton(
               tooltip: 'Add products to order',
               icon: const Icon(Icons.playlist_add),
-              onPressed: () async {
-                await _flushFulfillmentSave();
-                final customer = await widget.customerRepository
-                    .getCustomerById(order.customerId);
-                if (!context.mounted || customer == null) return;
-                await Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => ProductSelectionScreen(
-                      customer: customer,
-                      productRepository: widget.productRepository,
-                      orderRepository: widget.orderRepository,
-                      existingOrderId: order.id,
-                    ),
-                  ),
-                );
-                await _load();
-              },
+              onPressed: _navigateToAddProducts,
             ),
         ],
       ),
@@ -2548,6 +2663,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     catalogMaxPrice: catalogMax,
                                     lastRate: lastRate,
                                     showDateOnLast: true,
+                                    catalogRaisedAfterLastOrder: matchedProd
+                                            ?.isCatalogRateRaisedSince(
+                                          lastOrderDate: lastRate?.orderDate,
+                                          catalogMaxPrice: catalogMax,
+                                          lastUnitPrice:
+                                              lastRate?.unitPrice ?? 0.0,
+                                        ) ??
+                                        false,
                                     onSelectRate:
                                         ShopSyncService.instance.canChangePrice
                                             ? (val) {

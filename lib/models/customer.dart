@@ -54,6 +54,20 @@ class Customer {
     return digits;
   }
 
+  /// Normalizes a raw phone string into an international digit string suitable
+  /// for WhatsApp links (strips leading `0` on 11-digit Indian numbers and prefixes `91`).
+  static String formatWhatsAppPhone(String raw) {
+    var clean = raw.replaceAll(RegExp(r'[^0-9]'), '');
+    if (clean.startsWith('00') && clean.length > 10) {
+      clean = clean.substring(2);
+    }
+    if (clean.length == 11 && clean.startsWith('0')) {
+      clean = clean.substring(1);
+    }
+    if (clean.length < 10) return '';
+    return clean.length == 10 ? '91$clean' : clean;
+  }
+
   /// Returns true if two raw phone strings represent the same phone number.
   static bool phonesMatch(String a, String b) {
     final na = normalizePhoneDigits(a);
